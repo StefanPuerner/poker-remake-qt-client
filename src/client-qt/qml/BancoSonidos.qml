@@ -192,8 +192,10 @@ Item {
                         source: banco.rutas[tocador.modelData] || ""
                         onPlayingChanged: banco.activos = Math.max(0, banco.activos + (playing ? 1 : -1))
                         onStatusChanged: {
-                            if (status === SoundEffect.Ready) banco.listos++;
-                            else if (status === SoundEffect.Error) banco.errores++;
+                            // Números y no SoundEffect.Ready/Error: en la web, con el
+                            // sustituto, ese nombre no se resuelve desde aquí.
+                            if (status === 2) banco.listos++;
+                            else if (status === 3) banco.errores++;
                         }
                     }
                 }

@@ -9,6 +9,8 @@
 #include <QDir>
 #include <QFont>
 #include <QFontDatabase>
+#include <QFont>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImage>
 #include <QQmlApplicationEngine>
@@ -21,6 +23,8 @@
 
 #include <memory>
 
+#include "DibujosQml.hpp"
+#include "HerramientasDev.hpp"
 #include "../../include/local-qt/LocalGameClient.hpp"
 #include "../../include/local-qt/ModoJuegoCoordinador.hpp"
 #include "../../include/net-qt/NetworkClient.hpp"
@@ -32,6 +36,16 @@
 // Lo pone cmake/ClientesQt.cmake (POKER_TORNEOS); 0 si no llega.
 #ifndef POKER_TORNEOS
 #define POKER_TORNEOS 0
+#endif
+// Lo pone cmake/ClientesQt.cmake (POKER_WEB_HILOS); 0 si no llega.
+#ifndef POKER_WEB_CON_HILOS
+#define POKER_WEB_CON_HILOS 0
+#endif
+
+#ifdef Q_OS_WASM
+// Audio de la web: no pasa por QtMultimedia (ver la cabecera para el porqué).
+#include "../client-web/multimedia/AudioWeb.hpp"
+#include "../client-web/multimedia/PaginaWeb.hpp"
 #endif
 
 #ifdef Q_OS_ANDROID
@@ -161,6 +175,10 @@ int main(int argc, char* argv[]) {
   }
 
   QGuiApplication app(argc, argv);
+  // La letra de la casa por defecto: los textos sin font.family salían con la del
+  // sistema, distinta en cada móvil y mezclada con esta en la misma pantalla.
+  const int idFuente = QFontDatabase::addApplicationFont(QStringLiteral(":/qt/qml/PokerQuickMobile/assets/fonts/EBGaramond.ttf"));
+  if (idFuente >= 0) QGuiApplication::setFont(QFont(QFontDatabase::applicationFontFamilies(idFuente).constFirst()));
 #ifdef Q_OS_WIN
   // Solo relevante cuando PokerClientMobile se compila como binario de
   // escritorio normal en Windows (ver el comentario en cmake/ClientesQt.cmake) --
@@ -230,6 +248,7 @@ int main(int argc, char* argv[]) {
   // Destruido a mano al salir -- ver el comentario gemelo en
   // src/client-qt/main.cpp.
   auto engine = std::make_unique<QQmlApplicationEngine>();
+  DibujosQml::registrar(*engine);
   NetworkClient client;
   // Modo offline -- ver el comentario gemelo en src/client-qt/main.cpp.
   LocalGameClient clienteLocal;
@@ -246,6 +265,24 @@ int main(int argc, char* argv[]) {
   // Pestaña Torneos en desarrollo: apagada en los releases (ver
   // POKER_TORNEOS en cmake/ClientesQt.cmake).
   engine->rootContext()->setContextProperty("torneosHabilitados", POKER_TORNEOS != 0);
+  // Modo local (partida sin conexión y retos): el motor corre en un std::thread,
+  // así que solo existe donde el build tiene hilos. En la web eso depende del kit
+  // de Qt con el que se compile (POKER_WEB_HILOS -> POKER_WEB_CON_HILOS): con el
+  // de un solo hilo no hay std::thread y la partida se quedaría colgada.
+#if defined(Q_OS_WASM) && !POKER_WEB_CON_HILOS
+  engine->rootContext()->setContextProperty("soportaLocal", false);
+#else
+  engine->rootContext()->setContextProperty("soportaLocal", true);
+#endif
+#ifdef Q_OS_WASM
+  // Audio de la web. Va como propiedad de contexto y no como tipo QML por una
+  // limitación de herramientas, explicada en AudioWeb.hpp. Lo consume el
+  // sustituto de SoundEffect (src/client-web/multimedia/SoundEffect.qml), así
+  // que BancoSonidos/BancoMezclas no se enteran. Propiedad del engine, como
+  // "client"/"modoJuego": el objeto tiene que vivir mientras viva el QML.
+  engine->rootContext()->setContextProperty("audioWeb", new AudioWeb(engine.get()));
+  engine->rootContext()->setContextProperty("paginaWeb", new PaginaWeb(engine.get()));
+#endif
   engine->rootContext()->setContextProperty("SERVER_HOST_DEFAULT",
                                             QString::fromUtf8(net::SERVER_HOST));
   engine->rootContext()->setContextProperty("SERVER_PORT_DEFAULT",
@@ -279,75 +316,11 @@ int main(int argc, char* argv[]) {
   });
 #endif
 
-  // Herramientas de desarrollo (no las usa el jugador), gemelas de las de src/client-qt/main.cpp:
-  //   --demo-local             arranca sin conexión una partida contra 3 bots y la juega sola
-  //   --demo-sin-voto          deja abierto el panel de decisiones de fin de mano
-  //   --llamar FN              llama a una función de Main.qml al arrancar
-  //   --captura RUTA [--retraso-captura MS]   guarda un PNG de la ventana y sale
-  //   --serie DIR --cada MS --n N   guarda N capturas (una cada MS) en DIR y sale
-  //   --tam ANCHOxALTO         tamaño de la ventana (la de sin pantalla es pequeña)
-  bool demoLocal = false;
-  bool demoNoVota = false;
-  QString llamar;
-  QString rutaCaptura;
-  int retrasoCaptura = 5000;
-  QString dirSerie;
-  int cadaMs = 1000, nSerie = 10;
-  int anchoVentana = 0, altoVentana = 0;
-  const QStringList args = QCoreApplication::arguments();
-  for (int i = 1; i < args.size(); ++i) {
-    if (args[i] == "--demo-local") demoLocal = true;
-    else if (args[i] == "--llamar" && i + 1 < args.size()) llamar = args[++i];
-    else if (args[i] == "--demo-sin-voto") demoNoVota = true;
-    else if (args[i] == "--captura" && i + 1 < args.size()) rutaCaptura = args[++i];
-    else if (args[i] == "--retraso-captura" && i + 1 < args.size()) retrasoCaptura = args[++i].toInt();
-    else if (args[i] == "--serie" && i + 1 < args.size()) dirSerie = args[++i];
-    else if (args[i] == "--cada" && i + 1 < args.size()) cadaMs = args[++i].toInt();
-    else if (args[i] == "--n" && i + 1 < args.size()) nSerie = args[++i].toInt();
-    else if (args[i] == "--tam" && i + 1 < args.size()) {
-      const QStringList wh = args[++i].split('x');
-      if (wh.size() == 2) { anchoVentana = wh[0].toInt(); altoVentana = wh[1].toInt(); }
-    }
-  }
-  QVariantMap propsIniciales{{"demoAuto", demoLocal}, {"demoNoVota", demoNoVota}};
-  if (anchoVentana > 0 && altoVentana > 0) {
-    propsIniciales["width"] = anchoVentana;
-    propsIniciales["height"] = altoVentana;
-  }
-  engine->setInitialProperties(propsIniciales);
+  // Opciones de desarrollo (no las usa quien juega): ver HerramientasDev.hpp.
+  const dev::HerramientasDev herramientas(QCoreApplication::arguments());
+  engine->setInitialProperties(herramientas.propiedadesIniciales());
   engine->loadFromModule("PokerQuickMobile", "Main");
-  if (demoLocal && !engine->rootObjects().isEmpty()) {
-    QObject* raiz = engine->rootObjects().first();
-    QTimer::singleShot(300, raiz, [raiz]() { QMetaObject::invokeMethod(raiz, "iniciarDemoLocal"); });
-  }
-  if (!llamar.isEmpty() && !engine->rootObjects().isEmpty()) {
-    QObject* raiz = engine->rootObjects().first();
-    QTimer::singleShot(300, raiz, [raiz, llamar]() { QMetaObject::invokeMethod(raiz, llamar.toUtf8().constData()); });
-  }
-  if (!rutaCaptura.isEmpty() && !engine->rootObjects().isEmpty()) {
-    auto* ventana = qobject_cast<QQuickWindow*>(engine->rootObjects().first());
-    if (ventana) {
-      QTimer::singleShot(retrasoCaptura, ventana, [ventana, rutaCaptura]() {
-        const QImage imagen = ventana->grabWindow();
-        if (imagen.isNull() || !imagen.save(rutaCaptura)) QCoreApplication::exit(1);
-        else QCoreApplication::quit();
-      });
-    }
-  }
-  if (!dirSerie.isEmpty() && !engine->rootObjects().isEmpty()) {
-    auto* ventana = qobject_cast<QQuickWindow*>(engine->rootObjects().first());
-    QDir().mkpath(dirSerie);
-    if (ventana) {
-      auto* reloj = new QTimer(ventana);
-      auto* contador = new int(0);
-      QObject::connect(reloj, &QTimer::timeout, ventana, [=]() {
-        const QImage img = ventana->grabWindow();
-        img.save(QString("%1/f_%03d.png").arg(dirSerie).arg(*contador));
-        if (++(*contador) >= nSerie) QCoreApplication::exit(0);
-      });
-      reloj->start(cadaMs);
-    }
-  }
+  herramientas.aplicar(*engine);
   const int codigo = app.exec();
   // Primero la interfaz, luego lo que usa (ver la declaración de "engine").
   // modoJuego guarda el rootContext() de este motor, pero solo lo toca desde

@@ -535,30 +535,6 @@ void Partida::ejecutarMano() {
     repartirBotes();
   }
   anunciarManosOpcionales();
-
-  // Cambiar Personalidades BOTS
-  int saldoTotalActivos = 0;
-  int numVivos = 0;
-
-  for (Player* p : jugadores_) {
-    if (p->getSaldo() > 0) {
-      saldoTotalActivos += p->getSaldo();
-      numVivos++;
-    }
-  }
-
-  if (numVivos > 1) {
-    int saldoPromedio = saldoTotalActivos / numVivos;
-    for (Player* p : jugadores_) {
-      // Solo a los bots que siguen vivos
-      Bot* b = dynamic_cast<Bot*>(p);
-      if (b && b->getSaldo() > 0) {
-        b->actualizarPersonalidad(saldoPromedio, raisesEnEstaMano_,
-                                  reglas_.dificultadBots);
-      }
-    }
-  }
-
   registrarEliminados();
   rotarDealer();
   manoActual_++;
@@ -686,6 +662,20 @@ void Partida::gestionarRondaDeApuestas() {
       state.nombreActual = p->getNombre();
       state.ultimoAgresorNombre = ultimoAgresorNombre_;
       state.historialRonda = historialRonda;
+      state.historialMano = historialMano_;
+      {
+        // Orden tras el flop: el primero después del dealer habla el primero.
+        const int total = static_cast<int>(jugadores_.size());
+        auto turno = [&](int i) { return (i - dealerIndex_ - 1 + 2 * total) % total; };
+        for (int i = 0; i < total; ++i) {
+          const Player* otro = jugadores_[i];
+          const bool allIn = otro->getEstado() == PlayerState::ALL_IN;
+          if (otro == p || (otro->getEstado() != PlayerState::ACTIVO && !allIn)) continue;
+          state.rivales.push_back({otro->getNombre(), otro->getSaldo(),
+                                   otro->getApuestaAcumuladaRonda(), allIn,
+                                   turno(i) > turno(idxActual)});
+        }
+      }
 
       std::vector<int> botesSaldos;
       for (const auto& b : botes_) botesSaldos.push_back(b.getSaldo());
@@ -765,7 +755,28 @@ void Partida::gestionarRondaDeApuestas() {
       // 3. Procesar el impacto de la acción
       int maxApuestaPrevia = apuestaMaximaRonda_;
       const int saldoAntes = p->getSaldo();
+      const int subidasAntes = static_cast<int>(
+          std::count_if(historialMano_.begin(), historialMano_.end(), [&](const JugadaMano& m) {
+            return m.ronda == faseActual_ && m.tipo == TipoAccion::RAISE;
+          }));
       procesarAccion(p, a);
+      // Lo que hizo DE VERDAD: un all-in que no pasa de la apuesta anterior solo iguala.
+      const bool subio = apuestaMaximaRonda_ > maxApuestaPrevia;
+      const TipoAccion hecho = a.tipo == TipoAccion::ALL_IN
+                                   ? (subio ? TipoAccion::ALL_IN : TipoAccion::CALL)
+                                   : a.tipo;
+      {
+        JugadaMano m;
+        m.nombre = p->getNombre();
+        m.ronda = faseActual_;
+        m.tipo = subio ? TipoAccion::RAISE : hecho;
+        m.aPagar = std::max(0, state.apuestaAIgualar - state.miApuestaEnRonda);
+        m.cantidad = saldoAntes - p->getSaldo();
+        m.boteAntes = state.boteTotal;
+        m.apuestaTotal = apuestaMaximaRonda_;
+        m.subidasAntes = subidasAntes;
+        historialMano_.push_back(m);
+      }
       // Quedarse a cero (iguale, suba o vaya all-in a secas) es un all-in, lo diga o no la acción.
       if (a.tipo != TipoAccion::FOLD && a.tipo != TipoAccion::CHECK && saldoAntes > 0 &&
           p->getSaldo() == 0) {
@@ -789,7 +800,7 @@ void Partida::gestionarRondaDeApuestas() {
       if (apuestaMaximaRonda_ > maxApuestaPrevia) agresorRondaActual_ = p->getNombre();
 
       // Rastrear raises para range modeling y última acción para river
-      if (a.tipo == TipoAccion::RAISE || a.tipo == TipoAccion::ALL_IN) {
+      if (subio) {
         ++raisesEnEstaMano_;
         ultimoAgresorNombre_ = p->getNombre();
       }
@@ -801,9 +812,10 @@ void Partida::gestionarRondaDeApuestas() {
       // cualquier Player (ver Player::registrarAccion) -- la dificultad
       // puede ser distinta por bot y solo la usa quien es EXPERTO.
       {
-        bool hayApuesta = (state.apuestaAIgualar > 0);
+        // La ciega grande no es una apuesta: retirarse ante ella no es ceder.
+        const bool hayApuesta = subidasAntes > 0;
         for (Player* otro : jugadores_) {
-          otro->registrarAccion(p->getNombre(), a.tipo, state.rondaActual, hayApuesta,
+          otro->registrarAccion(p->getNombre(), hecho, state.rondaActual, hayApuesta,
                                 a.cantidad, state.boteTotal);
         }
       }
@@ -1201,6 +1213,7 @@ void Partida::limpiarEstadosMano() {
   botes_.push_back(Bote());
   apuestaMaximaRonda_ = 0;
   raisesEnEstaMano_ = 0;
+  historialMano_.clear();
   ultimaAccionRonda_ = TipoAccion::CHECK;
   ultimoAgresorNombre_.clear();
   agresorRondaActual_.clear();

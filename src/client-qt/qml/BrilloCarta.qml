@@ -1,4 +1,4 @@
-// BrilloCarta.qml — realce de una carta de la mano ganadora: filo dorado y, por fuera, un halo de tres
+// BrilloCarta.qml (móvil, igual que el de escritorio) — realce de una carta de la mano ganadora: filo dorado y, por fuera, un halo de tres
 // anillos concéntricos que late suavemente. Es el mismo lenguaje que el aro de turno del avatar
 // (Asiento.qml: anillos rgba concéntricos, sin blur real), para que se note sin costar GPU.
 // Se coloca con anchors.fill sobre la carta; el halo se dibuja POR FUERA de ella.

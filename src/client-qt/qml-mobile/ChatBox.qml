@@ -11,7 +11,8 @@ import QtQuick
 import PokerQuickMobile
 import QtQuick.Controls
 
-Rectangle {
+Superficie {
+    tipo: "panel"
     id: cajaChat
     property var modelo
     property string miNombre
@@ -25,19 +26,6 @@ Rectangle {
     width: 300 * Tema.escala
     height: 320 * Tema.escala
     radius: 8 * Tema.escala
-    border.width: 1
-    border.color: Qt.rgba(0, 0, 0, 0.3)
-    gradient: Gradient {
-        GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.4) }
-        GradientStop { position: 1.0; color: Tema.colorPanel }
-    }
-    // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-    layer.enabled: true
-    layer.effect: ShaderEffect {
-        property variant source
-        property real amplitud: 30.0
-        fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-    }
 
     // Ver cabecera: sube la caja entera cuando el teclado tapa el campo de
     // entrada. Sin verificar todavía contra un teclado de Android real
@@ -53,7 +41,8 @@ Rectangle {
     Behavior on ocultoPorTeclado { NumberAnimation { duration: 150 } }
     transform: Translate { y: -cajaChat.ocultoPorTeclado }
 
-    ListView {
+    ListaMensajes {
+        id: listaBurbujas
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
@@ -61,14 +50,12 @@ Rectangle {
         anchors.margins: 10 * Tema.escala
         anchors.bottomMargin: 8 * Tema.escala
         spacing: 8 * Tema.escala
-        clip: true
         model: cajaChat.modelo
-        onCountChanged: Qt.callLater(positionViewAtEnd)
         delegate: Item {
             required property string autor
             required property string mensaje
             property bool esPropio: autor === cajaChat.miNombre
-            width: ListView.view.width
+            width: listaBurbujas.width
             height: columnaBurbuja.height
 
             // Medidor invisible, sin wrap ni restricción de ancho -- ver
@@ -83,13 +70,14 @@ Rectangle {
                 id: medidor
                 visible: false
                 text: mensaje
+                textFormat: Text.PlainText
                 // Ver el comentario largo en main-mobile.cpp: la fuente de emoji NUNCA va
                 // en la fuente por defecto de la app (rompía los dígitos en toda la app),
                 // solo aquí -- este Text sí puede recibir un emoji de verdad tecleado por
                 // otro jugador. QML no expone font.families (no es una Q_PROPERTY de
                 // QFont), y no se puede combinar `font: x` con `font.pixelSize: y` en el
                 // mismo Item -- por eso el tamaño se pide ya puesto desde C++.
-                font: fuenteChat.construir(13 * Tema.escala)
+                font: fuenteChat.construir(15 * Tema.escala)
             }
 
             Column {
@@ -100,29 +88,44 @@ Rectangle {
 
                 Text {
                     text: esPropio ? Idioma.t("yo_chat") : autor
-                    color: Tema.colorTextoMuyTenue
-                    font.pixelSize: 10 * Tema.escala
+                    color: Tema.colorTextoTenue
+                    font.pixelSize: 13 * Tema.escala
                 }
                 Rectangle {
                     width: parent.width
                     height: textoBurbuja.implicitHeight + 16 * Tema.escala
                     radius: 12 * Tema.escala
-                    color: esPropio ? Qt.rgba(0.75, 0.56, 0.24, 0.18) : Tema.colorTapete
-                    border.width: esPropio ? 1 : 0
-                    border.color: Tema.colorAccent
+                    color: esPropio ? Tema.conAlfa(Tema.colorAccent, 0.22) : Tema.conAlfa(Tema.colorTexto, 0.10)
+                    border.width: 1
+                    border.color: Tema.conAlfa(Tema.colorAccent, esPropio ? 0.75 : 0.22)
                     Text {
                         id: textoBurbuja
                         anchors.fill: parent
                         anchors.margins: 8 * Tema.escala
                         text: mensaje
+                        textFormat: Text.PlainText
                         color: Tema.colorTexto
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         // Ver el comentario en main-mobile.cpp y en "medidor" arriba.
-                        font: fuenteChat.construir(13 * Tema.escala)
+                        font: fuenteChat.construir(15 * Tema.escala)
                     }
                 }
             }
         }
+    }
+
+    Text {
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: -filaEntrada.height / 2
+        width: parent.width - 40 * Tema.escala
+        visible: cajaChat.modelo ? cajaChat.modelo.count === 0 : true
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        text: Idioma.t("chat_vacio")
+        color: Tema.colorTextoTenue
+        font.pixelSize: 16 * Tema.escala
+        font.italic: true
+        font.family: Tema.fuenteElegante
     }
 
     Row {
@@ -138,11 +141,11 @@ Rectangle {
             width: parent.width - botonEnviar.width - parent.spacing
             height: Tema.tactil
             color: Tema.colorTexto
-            font.pixelSize: 13 * Tema.escala
+            font.pixelSize: 15 * Tema.escala
             // Ver CampoEmergente.qml: sin esto, borrar una letra solo
             // retrocedía el cursor sin borrarla de verdad.
             inputMethodHints: Qt.ImhNoPredictiveText
-            placeholderText: (activeFocus || text.length > 0) ? "" : Idioma.t("placeholder_mensaje_chat")
+            placeholderText: activeFocus || length > 0 ? "" : (activeFocus || text.length > 0) ? "" : Idioma.t("placeholder_mensaje_chat")
             placeholderTextColor: Tema.colorTextoTenue
             background: MarcoHueco {
                 radius: 8 * Tema.escala

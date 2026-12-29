@@ -98,14 +98,15 @@ struct DatosJugadorMesa {
   // CONSULTAR_FOTO_PERFIL. Van al final, mismo motivo que reversoCarta.
   int accountId = 0;
   std::string fotoHash;
+  std::string efectoAllIn;  ///< Efecto de all-in equipado ("" = ninguno). El último, como los demás.
 };
 
 /// Formato: "nombre:saldo:apuesta:partidasGanadas:tieneMarco:textura:efecto:
 /// decoLat1:decoLat2:decoSup:acabLat1:acabLat2:acabSup:reversoCarta:
-/// accountId:fotoHash;..." (un bloque de 16 campos por jugador, jugadores
+/// accountId:fotoHash:efectoAllIn;..." (un bloque de 17 campos por jugador, jugadores
 /// separados por ';'). Ej:
-/// "Alice:580:200:25:1:pulido_bronce:brillo:hoja::corona:::plata:reverso_azul_real:7:3f2a...;
-/// Bot1:420:150:0:0:::::::::::0:". Los tres acabados, reversoCarta,
+/// "Alice:580:200:25:1:pulido_bronce:brillo:hoja::corona:::plata:reverso_azul_real:7:3f2a...:t_hielo_allin;
+/// Bot1:420:150:0:0:::::::::::0::". Los tres acabados, reversoCarta,
 /// accountId y fotoHash van AL FINAL a propósito: los clientes leen por
 /// posición, y uno ya instalado sigue encontrando los primeros campos
 /// donde estaban.

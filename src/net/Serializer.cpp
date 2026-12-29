@@ -178,7 +178,8 @@ std::string jugadoresMesaToStr(const std::vector<DatosJugadorMesa>& jugadores) {
               j.acabadoSuperior + ':' +
               j.reversoCarta + ':' +
               std::to_string(j.accountId) + ':' +
-              j.fotoHash;
+              j.fotoHash + ':' +
+              j.efectoAllIn;
   }
   return result;
 }

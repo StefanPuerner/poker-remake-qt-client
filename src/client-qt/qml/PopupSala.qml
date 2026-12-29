@@ -6,13 +6,13 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    width: Math.min(340 * Tema.escala, (parent ? parent.width : 340) - 60 * Tema.escala)
+    width: Math.min(440 * Tema.escala, (parent ? parent.width : 440) - 40 * Tema.escala)
     padding: 20 * Tema.escala
 
     property string salaId: ""
@@ -32,60 +32,40 @@ Popup {
         popup.open();
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
         width: popup.availableWidth
         spacing: 14 * Tema.escala
 
+        CabeceraPopup {
+            width: parent.width
+            texto: popup.nombreSala !== "" ? popup.nombreSala : popup.salaId
+            onCerrar: popup.close()
+        }
         Text {
             width: parent.width
-            horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
-            text: popup.nombreSala
+            text: Idioma.tf(popup.conectados < popup.esperados ? "sala_hay_sitio" : "sala_completa", [popup.conectados, popup.esperados])
             color: Tema.colorTexto
-            font.family: Tema.fuenteElegante
-            font.bold: true
             font.pixelSize: 17 * Tema.escala
+            font.family: Tema.fuenteElegante
         }
-
-        Text {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            text: popup.conectados + " / " + popup.esperados
-            color: Tema.colorTextoTenue
-            font.pixelSize: 13 * Tema.escala
-        }
-
         Row {
-            anchors.horizontalCenter: parent.horizontalCenter
+            width: parent.width
             spacing: 12 * Tema.escala
-
-            BotonContorno {
-                text: Idioma.t("boton_cancelar")
-                onClicked: popup.close()
-            }
             BotonContorno {
                 visible: popup.espectadorDisponible
+                width: (parent.width - parent.spacing) / 2
+                implicitHeight: 50 * Tema.escala
                 text: Idioma.t("boton_observar")
-                onClicked: {
-                    popup.observar(popup.salaId);
-                    popup.close();
-                }
+                onClicked: { popup.observar(popup.salaId); popup.close(); }
             }
             BotonRelleno {
+                width: (parent.width - parent.spacing) / 2
+                implicitHeight: 50 * Tema.escala
                 text: Idioma.t("boton_unirse")
                 enabled: popup.conectados < popup.esperados
-                opacity: enabled ? 1.0 : 0.55
-                onClicked: {
-                    popup.unirse(popup.salaId);
-                    popup.close();
-                }
+                onClicked: { popup.unirse(popup.salaId); popup.close(); }
             }
         }
     }

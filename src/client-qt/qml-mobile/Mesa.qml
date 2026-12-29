@@ -1,19 +1,23 @@
-// Mesa.qml (móvil) — reparte los asientos en un óvalo, cartas comunitarias + bote en el centro, y
-// dirige las animaciones de la mano (reparto, recogida, marcadores viajeros, showdown sobre la
-// misma mesa, cintas de aviso). Espejo del de escritorio (ver ese fichero y
-// docs/plan-animaciones-partida.md para el detalle largo) con lo propio del móvil: las cartas
-// salen del DEALER (no cabe un mazo junto a las comunitarias), tus cartas viven en tu asiento y
-// las zonas pulsables cumplen Tema.tactil.
+// Mesa.qml — la mesa de juego entera: paño, rivales en arco, comunitarias, tus
+// cartas, bote, apuestas y todas las animaciones de la partida.
+//
+// GEOMETRÍA. Todo sale de "u" (una unidad = 1/900 del ancho o 1/416 del alto, lo
+// que mande) y de "alta" (cuánto alto sobra respecto a un móvil apaisado): la
+// misma mesa vale para un móvil 20:9, una tableta y una ventana de escritorio. Los
+// asientos NO van en elipse como hasta la 0.15: los rivales ocupan el arco de
+// arriba y los lados, y tú tienes la franja de abajo entera.
+//
+// REGLA: sobre el paño nada de texto suelto, siempre sobre placa. El tapete lo
+// elige quien juega y puede ser porcelana, madera clara o una foto.
+//
+// Quien use esta mesa le pasa datos y llama a sus funciones (lanzarFichas,
+// repartirMano, prepararShowdown...); no conoce la red ni el motor.
 pragma ComponentBehavior: Bound
 import QtQuick
 import PokerQuickMobile
 
 Item {
     id: mesa
-    // Temblor de la mesa en un all-in grande (ver temblar()).
-    transform: Translate { id: temblor; x: 0 }
-    // jugadores: se le pasa el ListModel jugadoresPartida tal cual
-    // (con roles nombre/saldo). cartasMesa: array de códigos ("QH", "2C"...).
     property var jugadores
     property var cartasMesa: []
     property int bote: 0
@@ -22,7 +26,9 @@ Item {
     // atrás en su anillo.
     property string turnoNombre: ""
     property string miNombreJugador: ""
-    property real fraccionTiempo: 1.0
+    property real fraccionTiempo: 1.0   ///< anillo del rival, a saltos de una décima
+    property real inicioTurnoMs: 0      ///< para el arco de tu turno, que va fluido
+    property real plazoTurnoMs: 0
     property var retirados: []
     // Dealer/ciegas de la mano actual (servidor, campos "dealer"/"sb"/"bb"
     // de GAME_STATE) -- ver Asiento.qml para el porqué de tres bool
@@ -86,6 +92,106 @@ Item {
         return "";
     }
 
+
+    // ── Geometría ────────────────────────────────────────────────────────
+    readonly property real u: Math.max(0.35, Math.min(width / 900, height / 416))
+    /// Alto disponible en unidades: 416 en un móvil 20:9, más en tableta o PC.
+    readonly property real altoU: height / u
+    /// Con alto de sobra, cartas y asientos crecen (hasta un 40 %).
+    readonly property real holgura: Math.max(1, Math.min(1.4, altoU / 416))
+    readonly property real uAsiento: u * Math.min(1.3, holgura)
+
+    readonly property point centroPano: Qt.point(width / 2, height * 0.17)
+    readonly property size radiosPano: Qt.size(width * 0.545, height * (0.8125 - 0.17))
+
+    readonly property real anchoComun: 60 * u * holgura
+    readonly property real altoComun: anchoComun * 1.4
+    // Con alto de sobra bajan un poco: que el centro de la mesa no quede vacío.
+    readonly property real yComunes: height * (0.352 + 0.1 * (holgura - 1))
+    readonly property real yBote: yComunes - 21 * u * holgura
+    readonly property real yJugada: yComunes + altoComun + 19 * u * holgura
+
+    readonly property real anchoPropia: 82 * u * Math.min(1.06, holgura)
+    readonly property real altoPropia: anchoPropia * 1.4
+    readonly property real yPropias: height - altoPropia - 19 * u
+    readonly property real separacionPropias: 9 * u
+
+    /// ¿Estoy sentado? (un espectador no)
+    readonly property bool sentado: {
+        for (var i = 0; i < jugadores.count; i++)
+            if (jugadores.get(i).nombre === miNombreJugador) return true;
+        return false;
+    }
+    readonly property int rivales: Math.max(0, jugadores.count - (sentado ? 1 : 0))
+    /// Sitio del rival @p i (0..n-1), en el sentido de las agujas desde tu
+    /// izquierda: {x: centro, y: borde de arriba, lado: -1 | 0 | 1}.
+    function sitioRival(i, n) {
+        var xLado = 66 * u * Math.min(1.3, holgura);
+        // Con pocos, todos arriba; desde 3, uno a cada lado; desde 7, dos a la
+        // izquierda (a la derecha están tus botones).
+        var bajos = n >= 7 ? 1 : 0;
+        var lados = n >= 3 ? 1 : 0;
+        if (i < bajos) return { x: xLado, y: height * 0.545, lado: -1 };
+        i -= bajos;
+        if (lados && i === 0) return { x: xLado, y: height * 0.295, lado: -1 };
+        var arriba = n - bajos - 2 * lados;
+        i -= lados;
+        if (i >= arriba) return { x: width - xLado, y: height * 0.295, lado: 1 };
+        var paso = arriba <= 1 ? 0 : arriba === 2 ? 0.40 : arriba === 3 ? 0.265 : arriba === 4 ? 0.20 : 0.532 / (arriba - 1);
+        var f = (i - (arriba - 1) / 2) * paso;
+        // En una mesa alta la fila de arriba se curva con el borde.
+        return { x: width * (0.5 + f), y: 14 * u + (height - 416 * u) * (0.05 + 0.42 * f * f), lado: 0 };
+    }
+    /// Dónde se pinta la apuesta de un asiento (centro de la pastilla).
+    function sitioApuesta(s) {
+        var a = uAsiento;
+        // A los lados, hacia el centro; en una mesa alta las comunitarias llegan hasta
+        // ahí, así que va debajo de la placa.
+        if (s.lado !== 0) return holgura > 1.08 ? { x: s.x, y: s.y + 101 * a } : { x: s.x - s.lado * 86 * a, y: s.y + 67 * a };
+        var dx = s.x - width / 2;
+        if (Math.abs(dx) < 40 * u) return { x: s.x + 84 * a, y: s.y + 67 * a };
+        return { x: s.x + (Math.abs(dx) < 150 * u ? Math.sign(dx) * 30 * u : 0), y: s.y + 101 * a };
+    }
+    /// Tus dos cartas, para las que vuelan desde y hacia ellas.
+    readonly property var slotsPropios: {
+        var x0 = width / 2 - anchoPropia - separacionPropias / 2;
+        return [{ x: x0, y: yPropias, w: anchoPropia, h: altoPropia },
+                { x: x0 + anchoPropia + separacionPropias, y: yPropias, w: anchoPropia, h: altoPropia }];
+    }
+    // ── Apuestas de esta calle ───────────────────────────────────────────
+    // El servidor manda lo apostado en TODA la mano; en la mesa se enseña lo de la
+    // calle en curso, que es lo que hay que igualar. Al cambiar de calle se guarda
+    // de dónde se parte.
+    property var _baseApuestas: ({})
+    property string _calle: ""
+    /// Llamar tras actualizar "jugadores", con la ronda actual.
+    function cerrarCalle(ronda) {
+        if (ronda === _calle) return;
+        _calle = ronda;
+        var b = {};
+        if (ronda !== "PREFLOP") {
+            for (var i = 0; i < jugadores.count; i++) {
+                var j = jugadores.get(i);
+                b[j.nombre] = parseInt(j.apuesta) || 0;
+            }
+        }
+        _baseApuestas = b;
+    }
+    function apuestaDeCalle(nombre, apuesta) { return Math.max(0, (parseInt(apuesta) || 0) - (_baseApuestas[nombre] || 0)); }
+
+    /// Lo que se ve de tus cartas (0-2): durante el reparto, según aterrizan.
+    readonly property int misCartasVisibles: !sentado ? 0
+        : repartiendo ? (repartidas[miNombreJugador] || 0)
+        : (sinCartas || eliminados.indexOf(miNombreJugador) >= 0) ? 0
+        : (conCartas.length === 0 || conCartas.indexOf(miNombreJugador) >= 0) ? 2 : 0
+    readonly property bool meRetire: retirados.indexOf(miNombreJugador) >= 0
+    /// Nombre de tu jugada ("Trío de damas"), o vacío.
+    property string miJugada: ""
+    /// Primera línea de tu placa.
+    property string miEstado: ""
+    /// Es tu turno: se enciende el junquillo de la mesa.
+    property bool tuTurno: false
+
     // ── Animaciones: fichas al bote, cobro y volteo de comunitarias ─────
     // Ver docs/plan-animaciones-mesa.md. "boteVisible" es lo que enseña el
     // texto: va con retraso respecto a "bote" para que el número no suba
@@ -106,11 +212,6 @@ Item {
         }
     }
 
-    // Alto del bloque del avatar dentro del asiento (el resto del asiento,
-    // placa de nombre, cuelga debajo): el punto de salida/llegada de las
-    // fichas es el avatar, no el centro del asiento entero.
-    readonly property real altoAvatar: Math.round(46 * Tema.escala) + 10
-
     function indiceDe(nombre) {
         for (var i = 0; i < mesa.jugadores.count; i++) {
             if (mesa.jugadores.get(i).nombre === nombre) return i;
@@ -126,9 +227,7 @@ Item {
         return it ? it.asiento.centroAvatar(mesa) : null;
     }
 
-    function centroBote() {
-        return filaBote.mapToItem(mesa, filaBote.width / 2, filaBote.height / 2);
-    }
+    function centroBote() { return { x: mesa.width / 2, y: mesa.yBote }; }
 
     // Nº de fichas para una cantidad: RELATIVO al tamaño de las pilas de la
     // mesa (media de saldo + apuesta de cada jugador), sin umbrales fijos --
@@ -181,9 +280,6 @@ Item {
     // reconectar). "velocidad" existe para el banco de pruebas (0.25 = cámara lenta).
     property bool animar: false
     property real velocidad: 1.0
-    // Huecos de la mano propia fuera de la mesa (escritorio: barra inferior). En móvil siempre null:
-    // las cartas propias van a las de la propia silla.
-    property var slotsPropios: null
     property bool repartiendo: false
     // Tras recoger la mano las mini-cartas de los asientos ya no están (hasta el próximo reparto).
     property bool sinCartas: false
@@ -240,14 +336,17 @@ Item {
     // true = del dealer (móvil, donde no cabe el mazo: las 5 comunitarias llenan la mesa).
     // Con true, junto al avatar del dealer aparece un mini-mazo solo mientras reparte.
     property bool origenEnDealer: true
+    /// Lo que ocupa a la derecha el panel acoplado (PC).
+    property real extraDerecha: 0
 
-    function centroMazo() {
-        return mazo.mapToItem(mesa, mazo.width / 2, mazo.height / 2);
-    }
+    function centroMazo() { return { x: mesa.width / 2, y: mesa.yComunes + mesa.altoComun / 2 }; }
     function centroOrigen() {
         if (mesa.origenEnDealer) {
             var p = centroAsiento(mesa.dealerMostrado !== "" ? mesa.dealerMostrado : mesa.dealerNombre);
-            if (p) return { x: p.x + 32 * Tema.escala, y: p.y + 6 * Tema.escala };
+            // El propio lleva la placa del saldo a la derecha: el mazo va encima.
+            if (p && (mesa.dealerMostrado !== "" ? mesa.dealerMostrado : mesa.dealerNombre) === mesa.miNombreJugador)
+                return { x: p.x - 4 * mesa.u, y: p.y - 34 * mesa.u - pilaDealer.height / 2 };
+            if (p) return { x: p.x + 30 * mesa.uAsiento, y: p.y + 4 * mesa.uAsiento };
         }
         return centroMazo();
     }
@@ -295,9 +394,9 @@ Item {
     }
     Component {
         id: moldeMarcador
-        Item {
+        MarcadorMesa {
             id: mv
-            property string tipo: "D"
+            u: mesa.uAsiento
             property real x0: 0
             property real y0: 0
             property real x1: 0
@@ -307,9 +406,7 @@ Item {
             signal aterrizo()
             z: 14
             enabled: false
-            readonly property real arco: Math.min(50 * Tema.escala, Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) * 0.18)
-            width: tipo === "D" ? 20 * Tema.escala : textoMv.implicitWidth + 8 * Tema.escala
-            height: tipo === "D" ? 20 * Tema.escala : 18 * Tema.escala
+            readonly property real arco: Math.min(50 * mesa.u, Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) * 0.18)
             x: x0 + (x1 - x0) * progreso - width / 2
             y: y0 + (y1 - y0) * progreso - Math.sin(Math.PI * progreso) * arco - height / 2
             scale: 1 + 0.45 * Math.sin(Math.PI * progreso)
@@ -320,22 +417,6 @@ Item {
                 easing.type: Easing.InOutCubic
                 running: true
                 onFinished: { mv.aterrizo(); mv.destroy(); }
-            }
-            Rectangle {
-                anchors.fill: parent
-                radius: mv.tipo === "D" ? width / 2 : height / 2
-                color: mv.tipo === "D" ? Tema.colorAccent : Tema.colorPanel
-                border.width: mv.tipo === "D" ? 1.5 : 1
-                border.color: mv.tipo === "D" ? Tema.colorFondo : Tema.colorBorde
-                Text {
-                    id: textoMv
-                    anchors.centerIn: parent
-                    text: mv.tipo
-                    font.bold: true
-                    font.pixelSize: (mv.tipo === "D" ? 11 : 9) * Tema.escala
-                    font.family: Tema.fuenteElegante
-                    color: mv.tipo === "D" ? Tema.colorFondo : Tema.colorAccent
-                }
             }
         }
     }
@@ -368,35 +449,14 @@ Item {
     }
     function temblar() { animTemblor.restart(); }
 
-    // Cinta no bloqueante: entra deslizando, se queda un momento y se apaga. Sale POR ENCIMA de las
-    // comunitarias (no sobre tu asiento). Sus colores salen del tema: rojo con filo dorado para el
-    // all-in, dorado para ganar, sobria para perder y rojo oscuro para eliminado.
-    // tipo: "allin" | "ganar" | "perder" | "eliminado".
+    // Cinta no bloqueante: entra deslizando, se queda un momento y se apaga. Dorada
+    // al ganar, roja en el all-in, sobria al perder. tipo: "allin" | "ganar" |
+    // "perder" | "eliminado".
     function mostrarBanda(texto, tipo) {
-        var acento = Tema.colorAccent;
-        if (tipo === "allin") {
-            banda.colorBase = Tema.colorPeligro;
-            banda.colorFilo = acento;
-            banda.colorHilo = Qt.lighter(acento, 1.35);
-        } else if (tipo === "ganar") {
-            banda.colorBase = acento;
-            banda.colorFilo = Qt.darker(acento, 1.7);
-            banda.colorHilo = Qt.lighter(acento, 1.6);
-        } else if (tipo === "eliminado") {
-            banda.colorBase = Qt.darker(Tema.colorPeligro, 1.7);
-            banda.colorFilo = acento;
-            banda.colorHilo = Qt.darker(acento, 1.25);
-        } else {
-            banda.colorBase = Tema.colorPanel;
-            banda.colorFilo = Tema.colorBorde;
-            banda.colorHilo = Tema.colorTextoTenue;
-        }
+        banda.tipo = tipo;
         banda.texto = texto;
-        // Cuánto se queda a la vista: quién gana (o pierde) se tiene que poder leer aunque te despistes.
+        // Quién gana (o pierde) se tiene que poder leer aunque te despistes.
         banda.retencionMs = (tipo === "ganar" || tipo === "perder") ? 4500 : tipo === "eliminado" ? 2600 : 1800;
-        // Justo encima de la fila de comunitarias (o lo más arriba posible sin salirse de la mesa).
-        var yCartas = filaComunitarias.mapToItem(mesa, 0, 0).y;
-        banda.y = Math.max(4 * Tema.escala, yCartas - banda.height - 6 * Tema.escala);
         animBanda.restart();
     }
 
@@ -414,9 +474,31 @@ Item {
         var grande = cantidad >= 0.5 * Math.max(mesa.bote, pila);
         marcarAllIn(nombre);
         if (!conBanda) return;
+        lanzarEfectoAllIn(nombre, "allin");
         mostrarBanda(Idioma.tf("banda_allin", [nombre]), "allin");
         if (grande) temblar();
         allInAnunciado(nombre, cantidad, grande);
+    }
+    // El efecto all-in de quien lo lleve puesto; sin él, nada. motivo: "allin" | "gana".
+    function lanzarEfectoAllIn(nombre, motivo) {
+        var i = indiceDe(nombre);
+        var tema = i < 0 ? "" : Temporadas.temaSi(mesa.jugadores.get(i).efectoAllIn || "", "allin");
+        var origen = centroAsiento(nombre);
+        // En un empate gana el primero que llega: dos efectos a la vez no se leen.
+        if (tema === "" || !origen || (efectoAllIn.activo && efectoAllIn.motivo === "gana")) return;
+        efectoAllIn.disparar(tema, origen.x, origen.y, motivo);
+    }
+    // Aura de temporada: "lidera" quien tiene más fichas que nadie, "gana" quien cobra la mano.
+    property var ganadoresMano: []
+    readonly property string lider: {
+        var mejor = -1, nombre = "";
+        for (var i = 0; i < mesa.jugadores.count; i++) {
+            var j = mesa.jugadores.get(i);
+            var fichas = (parseInt(j.saldo) || 0) + (parseInt(j.apuesta) || 0);
+            if (fichas > mejor) { mejor = fichas; nombre = j.nombre; }
+            else if (fichas === mejor) nombre = "";
+        }
+        return nombre;
     }
     function fichasReferencia() {
         var suma = 0;
@@ -431,9 +513,11 @@ Item {
     // (para decidir entre sonido de ganar y de perder).
     function anunciarGanador(nombre, premio, participo, combo) {
         var esPropio = nombre === mesa.miNombreJugador;
+        if (mesa.ganadoresMano.indexOf(nombre) < 0) mesa.ganadoresMano = mesa.ganadoresMano.concat([nombre]);
+        if (mesa.allIns.indexOf(nombre) >= 0) lanzarEfectoAllIn(nombre, "gana");
         cobrarBote([{ nombre: nombre, premio: premio }]);
         var extra = combo ? "   ·   " + combo : "";
-        mostrarBanda((esPropio ? Idioma.tf("banda_ganas", [premio]) : Idioma.tf("banda_gana_otro", [nombre, premio])) + extra,
+        mostrarBanda((esPropio ? Idioma.tf("banda_ganas", [Idioma.num(premio)]) : Idioma.tf("banda_gana_otro", [nombre, Idioma.num(premio)])) + extra,
                      esPropio ? "ganar" : "perder");
         ganadorAnunciado(nombre, esPropio, premio, participo);
     }
@@ -502,6 +586,7 @@ Item {
     // o tras reconectar/resincronizar): los asientos vuelven a su aspecto normal de golpe.
     function reiniciarSinAnimar() {
         mesa.muestras = ({});
+        mesa.ganadoresMano = [];
         mesa.mejoresGanadora = [];
         mesa.botesShowdown = [];
         mesa.botePulsado = -1;
@@ -510,7 +595,7 @@ Item {
         mesa.conCartas = [];
         mesa.repartiendo = false;
         mesa.repartidas = ({});
-        for (var h = 0; h < 5; h++) { var hc = huecosComunitarias.itemAt(h); if (hc) hc.vaciado = false; }
+        for (var h = 0; h < 5; h++) { var hc = huecosComunitarias.itemAt(h); if (hc) hc.vaciado = hc.mostrado === ""; }
     }
 
     // Fin de mano: TODAS las cartas de los asientos (reveladas o no, y las propias) vuelven al
@@ -527,10 +612,10 @@ Item {
             if (!it) continue;
             var propio = nombre === miNombreJugador;
             var conMiniCartas = !propio && retirados.indexOf(nombre) < 0 && eliminados.indexOf(nombre) < 0;
-            var conSlots = propio && slotsPropios;
-            if (!mesa.muestras[nombre] && !conMiniCartas && !conSlots) continue;
+            var conSlots = propio && mesa.misCartasVisibles > 0;
+            if (propio ? !conSlots : !mesa.muestras[nombre] && !conMiniCartas) continue;
             for (var k = 0; k < 2; k++) {
-                var slot = conSlots && !mesa.muestras[nombre] ? slotsPropios[k] : null;
+                var slot = conSlots ? slotsPropios[k] : null;
                 var o = slot ? { x: slot.x + slot.w / 2, y: slot.y + slot.h / 2 }
                              : it.asiento.centroMiniCarta(k, mesa);
                 var w0 = slot ? slot.w : it.asiento.anchoMiniCarta;
@@ -542,6 +627,7 @@ Item {
             }
         }
         mesa.muestras = ({});
+        mesa.ganadoresMano = [];
         mesa.mejoresGanadora = [];
         mesa.botesShowdown = [];
         mesa.botePulsado = -1;
@@ -622,13 +708,9 @@ Item {
         return true;
     }
 
-    // Tamaño de una carta comunitaria (el de Carta.qml por defecto): una Carta
-    // invisible que sirve de medida, para que el mazo y las voladoras midan igual.
-    Carta { id: medidaCarta; visible: false }
+    // Tamaño de una comunitaria: el mazo y las voladoras miden igual.
     function huecoAt(i) { return huecosComunitarias.itemAt(i); }
-    function cartaComunTam() {
-        return { w: medidaCarta.width, h: medidaCarta.height };
-    }
+    function cartaComunTam() { return { w: mesa.anchoComun, h: mesa.altoComun }; }
 
     function terminarReparto() {
         seguridadReparto.stop();
@@ -641,315 +723,289 @@ Item {
         onTriggered: if (mesa.repartiendo) mesa.terminarReparto()
     }
 
-    // Doble borde: un segundo anillo, más grande y sin relleno, alrededor
-    // del tapete — mismo truco que el aro dorado de las cartas propias
-    // (un Rectangle no recorta ni molesta a los que están fuera de él).
-    Rectangle {
-        anchors.centerIn: parent
-        width: parent.width + 14
-        height: parent.height + 14
-        radius: height / 2
-        color: "transparent"
-        border.color: Tema.colorBorde
-        border.width: 1
-    }
-
-    // El tapete: forma de "pastilla" -- ver Tapete.qml. "tapete" es el
-    // código elegido (el del anfitrión o el propio, lo decide Main.qml);
-    // vacío = el de siempre, que sigue al tema.
+    // ── Paño, canto y tiempo ─────────────────────────────────────────────
     Tapete {
-        anchors.fill: parent
+        // Más ancho que la mesa si hay una columna al lado: el paño sigue por debajo.
+        width: parent.width + mesa.extraDerecha
+        height: parent.height
         preset: mesa.tapete
         bordePreset: mesa.tapeteBorde
         fotoBase64: mesa.fotoTapete
+        elipse: true
+        centro: mesa.centroPano
+        radios: mesa.radiosPano
+        animado: mesa.animar && mesa.visible
+        // Entre las comunitarias y tus cartas: lo que se ve del paño con la mano en marcha.
+        centroEmblema: Qt.point(mesa.width / 2, mesa.yComunes + mesa.altoComun / 2)
+        altoEmblema: mesa.altoComun * 1.9
+    }
+    ArcoTiempo {
+        // Solo la franja donde se ve el arco: pintar la pantalla entera en cada
+        // tic del reloj sería tirar batería.
+        readonly property real corte: mesa.height * 0.24
+        y: corte
+        width: mesa.width
+        height: mesa.height * 0.62
+        centroPano: Qt.point(mesa.centroPano.x, mesa.centroPano.y - corte)
+        radiosPano: mesa.radiosPano
+        inicioMs: mesa.inicioTurnoMs
+        plazoMs: mesa.plazoTurnoMs
+        visible: mesa.tuTurno
     }
 
-    // Posición y tamaño del bloque central (comunitarias + bote + botes del showdown). Por defecto va
-    // centrado a tamaño normal, pero en el showdown el asiento de arriba (con su mano y su combinación)
-    // y el de abajo (con tus cartas y el aro de decoraciones del avatar, que sobresale por encima de su
-    // recuadro) crecen y lo pisaban: la combinación del ganador quedaba tapada por las comunitarias y el
-    // avatar se comía el "Bote". Se desplaza dentro de la banda libre entre esos asientos, dando
-    // prioridad a que no tape al de arriba, y si aun así no cabe se reduce (hasta un 72 %).
-    readonly property var geoCentro: {
-        var n = asientos.count;   // dependencia: se recalcula al aparecer los asientos
-        var h = columnaCentro.height;
-        var x0 = (mesa.width - columnaCentro.width) / 2;
-        var x1 = x0 + columnaCentro.width;
-        var sup = 0;
-        var inf = mesa.height;
-        for (var i = 0; i < n; i++) {
-            var it = asientos.itemAt(i);
-            if (!it) continue;
-            if (it.x + it.width <= x0 || it.x >= x1) continue;   // no coincide en horizontal con el bloque
-            if (it.y + it.height / 2 < mesa.height / 2) sup = Math.max(sup, it.y + it.height);
-            else inf = Math.min(inf, it.y);
-        }
-        var libreArriba = sup > 0 ? sup + 4 * Tema.escala : 0;
-        // Hueco para las decoraciones del avatar de abajo (la corona de cartas sobresale ~16 px).
-        var libreAbajo = inf < mesa.height ? inf - 16 * Tema.escala : mesa.height;
-        var escala = h > 0 && h > libreAbajo - libreArriba ? Math.max(0.72, (libreAbajo - libreArriba) / h) : 1;
-        var hEsc = h * escala;
-        return { y: Math.max(libreArriba, Math.min((mesa.height - hEsc) / 2, libreAbajo - hEsc)), escala: escala };
+    // Efecto all-in de temporada: sobre el paño, bajo las cartas y los asientos.
+    EfectoAllIn {
+        id: efectoAllIn
+        anchors.fill: parent
+        elipse: true
+        centro: mesa.centroPano
+        radios: mesa.radiosPano
     }
 
-    // Centro de la mesa: cartas comunitarias arriba, bote (y botes del showdown) debajo.
-    Column {
-        id: columnaCentro
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: mesa.geoCentro.y
-        scale: mesa.geoCentro.escala
-        transformOrigin: Item.Top
-        Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.InOutCubic } }
-        Behavior on scale { NumberAnimation { duration: 220; easing.type: Easing.InOutCubic } }
-        spacing: 8 * Tema.escala
-        Item {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: filaComunitarias.width
-            height: filaComunitarias.height
-            // El mazo: siempre a la vista, a la izquierda de las comunitarias. De él
-            // salen las cartas del reparto y las del flop/turn/river.
-            Item {
-                id: mazo
-                visible: !mesa.origenEnDealer
-                anchors.right: filaComunitarias.left
-                anchors.rightMargin: 30 * Tema.escala
-                anchors.verticalCenter: filaComunitarias.verticalCenter
-                width: medidaCarta.width
-                height: medidaCarta.height
-                Repeater {
-                    model: 3
-                    delegate: Carta {
-                        required property int index
-                        width: mazo.width
-                        height: mazo.height
-                        x: index * 1.5 * Tema.escala
-                        y: -index * 1.5 * Tema.escala
-                        reversoSkin: mesa.reversoActivo()
+    // ── Comunitarias ─────────────────────────────────────────────────────
+    Row {
+        id: filaComunitarias
+        x: (mesa.width - width) / 2
+        y: mesa.yComunes
+        spacing: 8 * mesa.u * mesa.holgura
+        Repeater {
+            id: huecosComunitarias
+            model: 5
+            delegate: Item {
+                id: hueco
+                required property int index
+                readonly property string objetivo: index < mesa.cartasMesa.length ? mesa.cartasMesa[index] : ""
+                property string mostrado: ""
+                // Sitio vacío: aún no hay carta, o ya volvió al dealer.
+                property bool vaciado: true
+                readonly property bool enGanadora: mostrado !== "" && mesa.mejoresGanadora.indexOf(mostrado) >= 0
+                // El halo de una ganadora no puede quedar bajo la carta vecina.
+                z: enGanadora ? 1 : 0
+                width: mesa.anchoComun
+                height: mesa.altoComun
+                Component.onCompleted: { mostrado = objetivo; vaciado = objetivo === ""; }
+                onObjetivoChanged: {
+                    if (objetivo === "" && mostrado !== "") {
+                        llegada.stop();
+                        volar.visible = false;
+                        volteo.restart();
+                    } else if (objetivo !== "" && mostrado === "" && mesa.animar) {
+                        // Carta nueva: sale del origen, aterriza boca abajo y se voltea.
+                        volteo.stop();
+                        giro.angle = 0;
+                        llegada.restart();
+                    } else {
+                        llegada.stop();
+                        volar.visible = false;
+                        volteo.stop();
+                        giro.angle = 0;
+                        vaciado = objetivo === "";
+                        mostrado = objetivo;
                     }
                 }
-            }
-        Row {
-            id: filaComunitarias
-            spacing: 6 * Tema.escala
-            // Siempre 5 posiciones desde el preflop, no solo cuando ya
-            // hay cartas reveladas — las que faltan se ven boca abajo
-            // (Carta con codigo vacío) en vez de dejar el hueco vacío.
-            //
-            // Al pasar de "carta" a "vacío" (mano nueva) las cartas se dan la
-            // vuelta: giran hasta el canto, se cambian por el dorso y
-            // terminan de girar, escalonadas. Cualquier otro cambio (sale el
-            // flop, etc.) es instantáneo, como siempre.
-            Repeater {
-                id: huecosComunitarias
-                model: 5
-                delegate: Item {
-                    id: hueco
-                    required property int index
-                    readonly property string objetivo: index < mesa.cartasMesa.length ? mesa.cartasMesa[index] : ""
-                    property string mostrado: ""
-                    // La carta ya volvió al dealer/mazo: el hueco queda como un sitio vacío.
-                    property bool vaciado: false
-                    // El halo de una ganadora no debe quedar tapado por la carta vecina.
-                    z: enGanadora ? 1 : 0
-                    width: cartaHueco.width
-                    height: cartaHueco.height
-                    Component.onCompleted: mostrado = objetivo
-                    onObjetivoChanged: {
-                        if (objetivo === "" && mostrado !== "") {
-                            llegada.stop();
-                            volar.visible = false;
-                            volteo.restart();
-                        } else if (objetivo !== "" && mostrado === "" && mesa.animar) {
-                            // Carta nueva: sale del origen, aterriza boca abajo y se voltea. El hueco
-                            // sigue vacío (contorno) mientras la carta vuela: se rellena al aterrizar.
-                            volteo.stop();
-                            giro.angle = 0;
-                            llegada.restart();
-                        } else {
-                            llegada.stop();
-                            volar.visible = false;
-                            volteo.stop();
-                            giro.angle = 0;
-                            if (objetivo !== "") vaciado = false;
-                            mostrado = objetivo;
+                // El sitio: un rebaje en el paño. Con negro y blanco translúcidos vale
+                // para cualquier color, madera o foto.
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Math.max(3, width * 0.085)
+                    color: Qt.rgba(0, 0, 0, 0.17)
+                    border.width: Math.max(1, mesa.u)
+                    border.color: Qt.rgba(1, 1, 1, 0.17)
+                }
+                Carta {
+                    id: volar
+                    visible: false
+                    z: 5
+                    width: hueco.width
+                    height: hueco.height
+                    reversoSkin: mesa.reversoActivo()
+                }
+                SequentialAnimation {
+                    id: llegada
+                    // Orden dentro del reparto de esta calle: 0 para la primera nueva.
+                    PauseAnimation { duration: Math.max(0, hueco.index - mesa.longitudPrevia) * mesa.ms(mesa.escalonComunitarias) }
+                    ScriptAction {
+                        script: {
+                            var o = mesa.centroOrigen();
+                            var p = hueco.mapFromItem(mesa, o.x, o.y);
+                            volar.x = p.x - volar.width / 2;
+                            volar.y = p.y - volar.height / 2;
+                            volar.rotation = -14;
+                            volar.scale = 0.7;
+                            volar.visible = true;
                         }
                     }
-                    // Carta boca abajo que viaja del mazo a este hueco (hija del hueco:
-                    // puede dibujarse fuera de él).
-                    Carta {
-                        id: volar
-                        visible: false
-                        z: 5
-                        width: cartaHueco.width
-                        height: cartaHueco.height
-                        reversoSkin: mesa.reversoActivo()
+                    ParallelAnimation {
+                        NumberAnimation { target: volar; property: "x"; to: 0; duration: mesa.ms(mesa.vueloComunitaria); easing.type: Easing.OutCubic }
+                        NumberAnimation { target: volar; property: "y"; to: 0; duration: mesa.ms(mesa.vueloComunitaria); easing.type: Easing.OutCubic }
+                        NumberAnimation { target: volar; property: "scale"; to: 1; duration: mesa.ms(mesa.vueloComunitaria); easing.type: Easing.OutCubic }
+                        NumberAnimation { target: volar; property: "rotation"; to: 0; duration: mesa.ms(mesa.vueloComunitaria); easing.type: Easing.OutCubic }
                     }
-                    SequentialAnimation {
-                        id: llegada
-                        // Orden dentro del reparto de esta calle: 0 para la primera nueva.
-                        PauseAnimation { duration: Math.max(0, hueco.index - mesa.longitudPrevia) * mesa.ms(mesa.escalonComunitarias) }
-                        ScriptAction {
-                            script: {
-                                var o = mesa.centroOrigen();
-                                var p = hueco.mapFromItem(mesa, o.x, o.y);
-                                volar.x = p.x - volar.width / 2;
-                                volar.y = p.y - volar.height / 2;
-                                volar.rotation = -14;
-                                volar.visible = true;
-                            }
-                        }
-                        ParallelAnimation {
-                            NumberAnimation { target: volar; property: "x"; to: 0; duration: mesa.ms(mesa.vueloComunitaria); easing.type: Easing.OutCubic }
-                            NumberAnimation { target: volar; property: "y"; to: 0; duration: mesa.ms(mesa.vueloComunitaria); easing.type: Easing.OutCubic }
-                            NumberAnimation { target: volar; property: "rotation"; to: 0; duration: mesa.ms(mesa.vueloComunitaria); easing.type: Easing.OutCubic }
-                        }
-                        ScriptAction { script: { volar.visible = false; hueco.vaciado = false; } }
-                        // Se voltea para enseñar la cara.
-                        NumberAnimation { target: giro; property: "angle"; to: 90; duration: mesa.ms(110); easing.type: Easing.InQuad }
-                        ScriptAction { script: hueco.mostrado = hueco.objetivo }
-                        NumberAnimation { target: giro; property: "angle"; to: 0; duration: mesa.ms(110); easing.type: Easing.OutQuad }
+                    ScriptAction { script: { volar.visible = false; hueco.vaciado = false; } }
+                    NumberAnimation { target: giro; property: "angle"; to: 90; duration: mesa.ms(110); easing.type: Easing.InQuad }
+                    ScriptAction { script: hueco.mostrado = hueco.objetivo }
+                    NumberAnimation { target: giro; property: "angle"; to: 0; duration: mesa.ms(110); easing.type: Easing.OutQuad }
+                }
+                function volverAlOrigen() {
+                    hueco.vaciado = true;
+                    if (!mesa.animar) return;
+                    var c = hueco.mapToItem(mesa, hueco.width / 2, hueco.height / 2);
+                    var o = mesa.centroOrigen();
+                    var t = mesa.cartaComunTam();
+                    cartasReparto.lanzar(c.x, c.y, o.x, o.y, t.w, t.h, t.w * 0.7, t.h * 0.7, 0,
+                                         0, mesa.ms(340), mesa.reversoActivo(), "mesa:" + hueco.index, hueco.index);
+                }
+                Carta {
+                    id: cartaHueco
+                    width: hueco.width
+                    height: hueco.height
+                    visible: !hueco.vaciado
+                    codigo: hueco.mostrado
+                    reversoSkin: mesa.reversoActivo()
+                    apagada: mesa.mejoresGanadora.length > 0 && hueco.mostrado !== "" && !hueco.enGanadora
+                    // Las de la mano ganadora se levantan un poco del paño.
+                    y: hueco.enGanadora ? -5 * mesa.u : 0
+                    Behavior on y { NumberAnimation { duration: 260; easing.type: Easing.OutBack } }
+                    transform: Rotation {
+                        id: giro
+                        origin.x: cartaHueco.width / 2
+                        origin.y: cartaHueco.height / 2
+                        axis { x: 0; y: 1; z: 0 }
+                        angle: 0
                     }
-                    readonly property bool enGanadora: hueco.mostrado !== "" && mesa.mejoresGanadora.indexOf(hueco.mostrado) >= 0
-                    // Sitio vacío (la carta volvió al origen): solo un contorno suave.
-                    Rectangle {
-                        anchors.fill: cartaHueco
-                        radius: cartaHueco.radius
-                        color: "transparent"
-                        border.width: 1
-                        border.color: Qt.rgba(1, 1, 1, 0.16)
-                        visible: hueco.vaciado
-                    }
-                    function volverAlOrigen() {
-                        if (!mesa.animar) return;
-                        var c = hueco.mapToItem(mesa, hueco.width / 2, hueco.height / 2);
-                        var o = mesa.centroOrigen();
-                        var t = mesa.cartaComunTam();
-                        cartasReparto.lanzar(c.x, c.y, o.x, o.y, t.w, t.h, t.w * 0.7, t.h * 0.7, 0,
-                                             0, mesa.ms(340), mesa.reversoActivo(), "mesa:" + hueco.index, hueco.index);
-                        hueco.vaciado = true;
-                    }
-                    Carta {
-                        id: cartaHueco
-                        visible: !hueco.vaciado
-                        codigo: hueco.mostrado
-                        reversoSkin: mesa.reversoActivo()
-                        transform: Rotation {
-                            id: giro
-                            origin.x: cartaHueco.width / 2
-                            origin.y: cartaHueco.height / 2
-                            axis { x: 0; y: 1; z: 0 }
-                            angle: 0
-                        }
-                    }
-                    // Carta de la mano ganadora: filo dorado + halo que late (BrilloCarta.qml).
                     BrilloCarta {
-                        anchors.fill: cartaHueco
+                        anchors.fill: parent
                         radio: cartaHueco.radius
                         visible: hueco.enGanadora
                         animando: mesa.animar
                         velocidad: mesa.velocidad
                     }
-                    SequentialAnimation {
-                        id: volteo
-                        PauseAnimation { duration: hueco.index * 70 }
-                        NumberAnimation { target: giro; property: "angle"; to: 90; duration: 130; easing.type: Easing.InQuad }
-                        ScriptAction { script: hueco.mostrado = "" }
-                        NumberAnimation { target: giro; property: "angle"; to: 0; duration: 130; easing.type: Easing.OutQuad }
-                        // Ya boca abajo: la carta vuelve al dealer (o al mazo).
-                        ScriptAction { script: hueco.volverAlOrigen() }
-                    }
                 }
-            }
-        }
-        }
-        // Bote total y, al lado, las etiquetas de los botes del showdown (principal y side pots): una sola
-        // fila. Las etiquetas no se muestran siempre: al pulsar una salen sus detalles (quién entró,
-        // cuánto puso y quién ganó).
-        Row {
-            id: filaBoteYEtiquetas
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 10 * Tema.escala
-            // Bote en una tarjetita oscura (ver Mesa.qml de escritorio): el
-            // número tiene que leerse sobre cualquier foto de tapete.
-            Rectangle {
-                id: filaBote
-                anchors.verticalCenter: parent.verticalCenter
-                width: contenidoBote.width + 22 * Tema.escala
-                height: contenidoBote.height + 8 * Tema.escala
-                radius: height / 2
-                color: Qt.rgba(0, 0, 0, 0.6)
-                border.width: 1
-                border.color: Qt.rgba(1, 0.82, 0.55, 0.35)
-                Row {
-                    id: contenidoBote
-                    anchors.centerIn: parent
-                    spacing: 4 * Tema.escala
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Idioma.tf("etiqueta_bote_total", [mesa.boteVisible])
-                        color: Tema.colorAccent
-                        font.bold: true
-                        font.pixelSize: 14 * Tema.escala
-                        font.family: Tema.fuenteElegante
-                    }
-                    IconoFicha {
-                        width: 12 * Tema.escala
-                        height: width
-                        anchors.verticalCenter: parent.verticalCenter
-                        colorFicha: Tema.colorAccent
-                    }
-                }
-            }
-            Row {
-                id: filaEtiquetasBotes
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 6 * Tema.escala
-                visible: mesa.botesShowdown.length > 1
-                height: visible ? implicitHeight : 0
-                Repeater {
-                    model: mesa.botesShowdown
-                    delegate: Rectangle {
-                        id: etiquetaBote
-                        required property var modelData
-                        required property int index
-                        width: textoEtiqueta.implicitWidth + 14 * Tema.escala
-                        height: 22 * Tema.escala
-                        radius: height / 2
-                        color: mesa.botePulsado === index ? Tema.colorAccent : Tema.colorPanel
-                        border.width: 1
-                        border.color: Tema.colorAccent
-                        Text {
-                            id: textoEtiqueta
-                            anchors.centerIn: parent
-                            text: etiquetaBote.modelData.numBote === 0
-                                  ? Idioma.tf("bote_etiqueta_principal", [etiquetaBote.modelData.cantidad])
-                                  : Idioma.tf("bote_etiqueta_side", [etiquetaBote.modelData.numBote, etiquetaBote.modelData.cantidad])
-                            color: mesa.botePulsado === etiquetaBote.index ? Tema.colorFondo : Tema.colorAccent
-                            font.pixelSize: 11 * Tema.escala
-                            font.bold: true
-                            font.family: Tema.fuenteElegante
-                        }
-                        // Zona pulsable de Tema.tactil como mínimo (la etiqueta se ve más pequeña).
-                        MouseArea {
-                            anchors.fill: parent
-                            anchors.topMargin: -Math.max(0, (Tema.tactil - etiquetaBote.height) / 2)
-                            anchors.bottomMargin: anchors.topMargin
-                            anchors.leftMargin: -3 * Tema.escala
-                            anchors.rightMargin: -3 * Tema.escala
-                            onClicked: mesa.botePulsado = mesa.botePulsado === etiquetaBote.index ? -1 : etiquetaBote.index
-                        }
-                    }
+                SequentialAnimation {
+                    id: volteo
+                    PauseAnimation { duration: hueco.index * 70 }
+                    NumberAnimation { target: giro; property: "angle"; to: 90; duration: 130; easing.type: Easing.InQuad }
+                    ScriptAction { script: hueco.mostrado = "" }
+                    NumberAnimation { target: giro; property: "angle"; to: 0; duration: 130; easing.type: Easing.OutQuad }
+                    ScriptAction { script: hueco.volverAlOrigen() }
                 }
             }
         }
     }
 
-    // Asientos: uno por jugador, repartidos a partes iguales alrededor
-    // de una elipse (no números fijos como en el boceto, porque el
-    // número de jugadores puede cambiar). Cada delegate es un Item
-    // "posicionador" que calcula su propio x/y con trigonometría y
-    // mete un Asiento normal dentro — así Asiento no necesita saber
-    // nada de mesas ni de ángulos, sigue siendo reutilizable.
+    // ── Bote ─────────────────────────────────────────────────────────────
+    component Pastilla: Rectangle {
+        id: pastilla
+        property int cantidad: 0
+        property string texto: Idioma.num(cantidad)
+        property real letra: 13 * mesa.u
+        width: filaPastilla.width + letra * 1.5
+        height: letra * 1.75
+        radius: height / 2
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#2A1810" }
+            GradientStop { position: 1.0; color: "#0D0604" }
+        }
+        border.width: Math.max(1, 1.2 * mesa.u)
+        border.color: Tema.conAlfa(Qt.lighter(Tema.colorAccent, 1.15), 0.75)
+        Row {
+            id: filaPastilla
+            anchors.centerIn: parent
+            spacing: pastilla.letra * 0.35
+            IconoFicha {
+                width: pastilla.letra * 0.95
+                height: width
+                anchors.verticalCenter: parent.verticalCenter
+                colorFicha: "#EDB557"
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: pastilla.texto
+                color: "#F6D08A"
+                font.pixelSize: pastilla.letra
+                font.bold: true
+                font.family: Tema.fuenteElegante
+            }
+        }
+    }
+    Pastilla {
+        id: filaBote
+        // El número del bote corre hasta el valor nuevo y la pastilla da un golpe.
+        property real corrido: mesa.boteVisible
+        Behavior on corrido { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
+        letra: 17.5 * mesa.u * mesa.holgura
+        texto: Idioma.tf("mesa_bote", [Idioma.num(corrido)])
+        x: (mesa.width - width) / 2
+        y: mesa.yBote - height / 2
+        opacity: (banda.visible && banda.esResultado) || mesa.cobrando ? 0 : 1
+        Behavior on opacity { NumberAnimation { duration: 180 } }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 3 * mesa.u
+            radius: height / 2
+            color: "transparent"
+            border.width: Math.max(0.8, 0.8 * mesa.u)
+            border.color: Tema.conAlfa(Tema.colorAccent, 0.35)
+        }
+        SequentialAnimation {
+            id: golpeBote
+            NumberAnimation { target: filaBote; property: "scale"; to: 1.10; duration: 110; easing.type: Easing.OutQuad }
+            NumberAnimation { target: filaBote; property: "scale"; to: 1; duration: 260; easing.type: Easing.OutBack }
+        }
+    }
+    onBoteVisibleChanged: if (mesa.animar && boteVisible > 0) golpeBote.restart()
+
+    // Tu jugada, bajo las comunitarias. Cede el sitio a los botes del showdown.
+    Superficie {
+        id: placaJugada
+        readonly property bool hay: mesa.miJugada !== "" && !mesa.cartasOcultas && mesa.misCartasVisibles === 2
+                                    && mesa.botesShowdown.length <= 1
+        width: textoJugada.implicitWidth + 26 * mesa.u
+        height: 25 * mesa.u * Math.min(1.2, mesa.holgura)
+        radio: height / 2
+        separacion: 1.5
+        sombra: false
+        x: (mesa.width - width) / 2
+        y: mesa.yJugada - height / 2
+        opacity: hay ? (mesa.meRetire ? 0.55 : 1) : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 180 } }
+        Text {
+            id: textoJugada
+            anchors.centerIn: parent
+            text: mesa.miJugada
+            color: Tema.colorTexto
+            font.pixelSize: 15.5 * mesa.u * Math.min(1.2, mesa.holgura)
+            font.bold: true
+            font.family: Tema.fuenteElegante
+        }
+    }
+    // Botes del showdown (principal y secundarios), solo si hay más de uno: al
+    // pulsar una etiqueta salen los detalles.
+    Row {
+        x: (mesa.width - width) / 2
+        y: mesa.yJugada - height / 2
+        z: 6
+        spacing: 8 * mesa.u
+        visible: mesa.botesShowdown.length > 1
+        Repeater {
+            model: mesa.botesShowdown
+            delegate: BotonContorno {
+                required property var modelData
+                required property int index
+                implicitHeight: Math.max(Tema.tamanoMinTactil * 0.8, 30 * mesa.u)
+                padding: 4 * mesa.u
+                tamanoTexto: 13 * mesa.u
+                radioBorde: 99
+                activo: mesa.botePulsado === index
+                text: modelData.numBote === 0 ? Idioma.tf("bote_etiqueta_principal", [Idioma.num(modelData.cantidad)])
+                                              : Idioma.tf("bote_etiqueta_side", [modelData.numBote, Idioma.num(modelData.cantidad)])
+                onClicked: mesa.botePulsado = mesa.botePulsado === index ? -1 : index
+            }
+        }
+    }
+
+    // ── Asientos y apuestas ──────────────────────────────────────────────
     Repeater {
         id: asientos
         model: mesa.jugadores
@@ -957,11 +1013,9 @@ Item {
             id: posicionador
             required property string nombre
             required property string saldo
+            required property string apuesta
             required property int partidasGanadas
-            // Foto de avatar (2026-10-02) -- ver el comentario gemelo en Mesa.qml de escritorio.
             required property int accountId
-            // Visibilidad a otros jugadores, parte B (2026-09-01) -- ver
-            // Asiento.qml para cómo se usan.
             required property bool tieneMarcoBasico
             required property string textura
             required property string efecto
@@ -973,38 +1027,24 @@ Item {
             required property string acabadoSuperior
             required property int index
 
-            // Ángulo de este asiento en radianes. 2*PI repartido entre
-            // el número total de jugadores da un hueco igual a cada
-            // uno; Math.PI/2 de partida para que el asiento de índice
-            // relativo 0 caiga abajo del todo, no a la derecha.
-            //
-            // "índice relativo" (no el índice crudo del modelo): se
-            // resta mesa.miIndice para que el propio jugador siempre
-            // caiga en la posición 0 (abajo), sea cual sea su índice
-            // real en la lista que manda el servidor — el resto de
-            // asientos rota junto con él, conservando su orden relativo.
-            property int indiceRelativo: (index - mesa.miIndice + mesa.jugadores.count) % mesa.jugadores.count
-            property real angulo: Math.PI / 2 + (2 * Math.PI * indiceRelativo) / mesa.jugadores.count
+            property alias asiento: asientoReal
+            readonly property bool esPropio: mesa.sentado && nombre === mesa.miNombreJugador
+            // Orden relativo a ti, para que los rivales salgan en el sentido real de
+            // la mesa empezando por tu izquierda.
+            readonly property int turno: mesa.jugadores.count > 0
+                ? (index - mesa.miIndice + mesa.jugadores.count) % mesa.jugadores.count : 0
+            readonly property var sitio: mesa.sitioRival(mesa.sentado ? turno - 1 : turno, mesa.rivales)
+            readonly property var muestra: mesa.muestras[nombre] !== undefined ? mesa.muestras[nombre] : null
+            z: esPropio ? 3 : muestra !== null ? 4 : 2
 
-            // Centro de la mesa + radio*coseno/seno del ángulo = punto
-            // sobre la elipse. Restar width/height/2 porque x/y en QML
-            // posicionan la esquina superior-izquierda, no el centro.
-            // 46 * Tema.escala en vez del 40 fijo de escritorio: el asiento (avatar + placa) crece con
-            // la escala, así que el margen que lo separa del borde de la elipse tiene que crecer con
-            // él (a escala alta el asiento de arriba se recortaba contra el borde de la ventana).
-            // Acotado al recuadro de la mesa: con tus cartas más grandes (o las enseñadas en el
-            // showdown) el asiento es más alto y ancho, y el de abajo se salía por el borde.
-            x: Math.max(2, Math.min(mesa.width - width - 2,
-                   mesa.width / 2 + (mesa.width / 2 - 46 * Tema.escala) * Math.cos(angulo) - width / 2))
-            y: Math.max(2, Math.min(mesa.height - height + 8 * Tema.escala,
-                   mesa.height / 2 + (mesa.height / 2 - 46 * Tema.escala) * Math.sin(angulo) - height / 2))
+            x: esPropio ? 170 * mesa.u : Math.max(2, Math.min(mesa.width - width - 2, sitio.x - width / 2))
+            y: esPropio ? mesa.height - height - 9 * mesa.u : sitio.y
             width: asientoReal.width
             height: asientoReal.height
-            property alias asiento: asientoReal
-            readonly property var muestra: mesa.muestras[nombre] !== undefined ? mesa.muestras[nombre] : null
 
             Asiento {
                 id: asientoReal
+                u: posicionador.esPropio ? mesa.u : mesa.uAsiento
                 nombre: posicionador.nombre
                 saldo: posicionador.saldo
                 partidasGanadas: posicionador.partidasGanadas
@@ -1019,24 +1059,18 @@ Item {
                 acabadoLateral2: posicionador.acabadoLateral2
                 acabadoSuperior: posicionador.acabadoSuperior
                 activo: posicionador.nombre === mesa.turnoNombre
-                // Antes solo se animaba el aro en el propio asiento
-                // (era la única aproximación posible sin timeout_ms real
-                // para los demás). Ahora el servidor difunde el mismo
-                // dato en cada turno (onTurnoIniciado), así que cualquier
-                // asiento activo anima su cuenta atrás real.
-                fraccionTiempo: posicionador.nombre === mesa.turnoNombre ? mesa.fraccionTiempo : 1.0
+                fraccionTiempo: activo ? mesa.fraccionTiempo : 1.0
                 retirado: mesa.retirados.indexOf(posicionador.nombre) !== -1
                 esDealer: posicionador.nombre === mesa.dealerMostrado
                 esSb: posicionador.nombre === mesa.sbMostrado
                 esBb: posicionador.nombre === mesa.bbMostrado
-                esPropio: posicionador.nombre === mesa.miNombreJugador
+                esPropio: posicionador.esPropio
+                espejo: !posicionador.esPropio && posicionador.sitio.lado > 0
+                estado: mesa.miEstado
                 reversoActivo: mesa.reversoActivo()
-                miCarta1: mesa.miCarta1
-                miCarta2: mesa.miCarta2
-                cartasOcultas: mesa.cartasOcultas
-                onAlternarCartasOcultas: mesa.alternarCartasOcultas()
                 muestra: posicionador.muestra
                 allIn: mesa.allIns.indexOf(posicionador.nombre) >= 0
+                aura: mesa.ganadoresMano.indexOf(posicionador.nombre) >= 0 ? "gana" : mesa.lider === posicionador.nombre ? "lidera" : ""
                 eliminado: mesa.eliminados.indexOf(posicionador.nombre) >= 0
                 animando: mesa.animar
                 resaltadas: mesa.mejoresGanadora
@@ -1045,29 +1079,108 @@ Item {
                                 : (mesa.sinCartas || mesa.eliminados.indexOf(posicionador.nombre) >= 0 ? 0
                                    : (mesa.conCartas.length === 0 || mesa.conCartas.indexOf(posicionador.nombre) >= 0 ? 2 : 0))
             }
+            // Lo que lleva apostado en esta calle.
+            Pastilla {
+                readonly property var p: posicionador.esPropio
+                    ? { x: 292 * mesa.u, y: mesa.height - 79 * mesa.u } : mesa.sitioApuesta(posicionador.sitio)
+                cantidad: mesa.apuestaDeCalle(posicionador.nombre, posicionador.apuesta)
+                letra: 13.5 * (posicionador.esPropio ? mesa.u : mesa.uAsiento)
+                x: p.x - posicionador.x - width / 2
+                y: p.y - posicionador.y - height / 2
+                readonly property bool hay: cantidad > 0 && posicionador.muestra === null && !mesa.cobrando
+                visible: opacity > 0
+                opacity: hay ? 1 : 0
+                scale: hay ? 1 : 0.6
+                Behavior on opacity { NumberAnimation { duration: 170 } }
+                Behavior on scale { NumberAnimation { duration: 210; easing.type: Easing.OutBack } }
+            }
         }
     }
 
-    // Fichas en vuelo: la última hija, por encima de los asientos.
-    // ── Capa de avisos (Fase B): mini-mazo del dealer, aros de all-in, eliminados y banda.
-    // Ninguna acepta ratón ni tapa los botones; z entre los asientos y las cartas/fichas
-    // en vuelo.
+    // ── Tus cartas ───────────────────────────────────────────────────────
+    // Grandes y en el centro. Nacen boca abajo según aterrizan y se voltean,
+    // escalonadas. No se van al retirarte (se apagan): la estimación sigue.
+    Repeater {
+        model: 2
+        delegate: Carta {
+            id: cartaPropia
+            required property int index
+            readonly property var hueco: mesa.slotsPropios[index]
+            readonly property bool aLaVista: index < mesa.misCartasVisibles
+            readonly property string real_: index === 0 ? mesa.miCarta1 : mesa.miCarta2
+            readonly property string objetivo: aLaVista && !mesa.cartasOcultas ? real_ : ""
+            property string mostrado: ""
+            property bool listo: false
+            Component.onCompleted: { mostrado = objetivo; listo = true; }
+            onObjetivoChanged: {
+                if (!listo) return;
+                // Se voltea en los dos sentidos (al repartir y al ocultarlas).
+                if (objetivo !== mostrado && mesa.animar && aLaVista) volteoPropia.restart();
+                else { volteoPropia.stop(); giroPropia.angle = 0; mostrado = objetivo; }
+            }
+            readonly property bool enseño: mesa.muestras[mesa.miNombreJugador] !== undefined
+            readonly property bool gana: enseño && mesa.mejoresGanadora.length > 0 && mostrado !== "" && mesa.mejoresGanadora.indexOf(mostrado) >= 0
+            codigo: mostrado
+            propia: true
+            apagada: mesa.meRetire || (enseño && mesa.mejoresGanadora.length > 0 && !gana && mostrado !== "")
+            reversoSkin: mesa.reversoActivo()
+            visible: aLaVista
+            z: 3
+            width: hueco.w
+            height: hueco.h
+            x: hueco.x
+            y: hueco.y + (areaPropia.pressed ? 3 * mesa.u : gana ? -6 * mesa.u : 0)
+            Behavior on y { enabled: cartaPropia.listo; NumberAnimation { duration: 170; easing.type: Easing.OutQuad } }
+            transform: Rotation {
+                id: giroPropia
+                origin.x: cartaPropia.width / 2
+                origin.y: cartaPropia.height / 2
+                axis { x: 0; y: 1; z: 0 }
+                angle: 0
+            }
+            SequentialAnimation {
+                id: volteoPropia
+                // Al repartir ya aterrizan una detrás de otra: la pausa es solo para cuando
+                // se voltean las dos a la vez (ocultarlas o enseñarlas).
+                PauseAnimation { duration: mesa.repartiendo ? 0 : mesa.ms(cartaPropia.index * 110) }
+                NumberAnimation { target: giroPropia; property: "angle"; to: 90; duration: mesa.ms(130); easing.type: Easing.InQuad }
+                ScriptAction { script: cartaPropia.mostrado = cartaPropia.objetivo }
+                NumberAnimation { target: giroPropia; property: "angle"; to: 0; duration: mesa.ms(130); easing.type: Easing.OutQuad }
+            }
+            BrilloCarta {
+                anchors.fill: parent
+                radio: cartaPropia.radius
+                visible: cartaPropia.gana
+                animando: mesa.animar
+                velocidad: mesa.velocidad
+            }
+            // Tocar tus cartas las oculta o las enseña (solo para ti).
+            MouseArea {
+                id: areaPropia
+                anchors.fill: parent
+                onClicked: mesa.alternarCartasOcultas()
+            }
+        }
+    }
+
+    // ── Avisos ───────────────────────────────────────────────────────────
+    // Mini-mazo junto al dealer, solo mientras reparte.
     Item {
         id: pilaDealer
         z: 9
         enabled: false
         opacity: 0
         visible: opacity > 0
-        width: medidaCarta.width * 0.62
-        height: medidaCarta.height * 0.62
+        width: mesa.anchoComun * 0.62
+        height: mesa.altoComun * 0.62
         Repeater {
             model: 3
             delegate: Carta {
                 required property int index
                 width: pilaDealer.width
                 height: pilaDealer.height
-                x: index * 1.5 * Tema.escala
-                y: -index * 1.5 * Tema.escala
+                x: index * 1.5 * mesa.u
+                y: -index * 1.5 * mesa.u
                 reversoSkin: mesa.reversoActivo()
             }
         }
@@ -1080,35 +1193,31 @@ Item {
         }
     }
 
-    // Detalle del bote pulsado: participantes, lo que puso cada uno y el ganador.
-    Rectangle {
+    // Detalle del bote pulsado: quién entró, cuánto puso y quién se lo lleva.
+    Superficie {
         id: detalleBote
         readonly property var bote: mesa.botePulsado >= 0 && mesa.botePulsado < mesa.botesShowdown.length
                                     ? mesa.botesShowdown[mesa.botePulsado] : null
+        tipo: "panel"
+        radio: 12 * mesa.u
         visible: bote !== null
         z: 16
-        width: Math.min(250 * Tema.escala, mesa.width - 16 * Tema.escala)
-        height: contenidoDetalle.implicitHeight + 20 * Tema.escala
-        radius: 8 * Tema.escala
-        color: Tema.colorPanel
-        border.width: 1
-        border.color: Tema.colorAccent
-        // Centrado en la mesa (no bajo las etiquetas): así nunca se sale por el borde inferior. Si
-        // alguna vez fuera más alto que la mesa, se ancla arriba para no perder el título.
-        x: Math.max(4, (mesa.width - width) / 2)
-        y: Math.max(4 * Tema.escala, (mesa.height - height) / 2)
+        width: Math.min(270 * mesa.u, mesa.width - 16 * mesa.u)
+        height: contenidoDetalle.implicitHeight + 26 * mesa.u
+        x: (mesa.width - width) / 2
+        y: Math.max(4 * mesa.u, (mesa.height - height) / 2)
         Column {
             id: contenidoDetalle
             anchors.centerIn: parent
-            width: parent.width - 20 * Tema.escala
-            spacing: 4 * Tema.escala
+            width: parent.width - 30 * mesa.u
+            spacing: 5 * mesa.u
             Text {
                 text: !detalleBote.bote ? ""
-                      : detalleBote.bote.numBote === 0 ? Idioma.tf("bote_detalle_principal", [detalleBote.bote.cantidad])
-                      : Idioma.tf("bote_detalle_side", [detalleBote.bote.numBote, detalleBote.bote.cantidad])
-                color: Tema.colorAccent
+                      : detalleBote.bote.numBote === 0 ? Idioma.tf("bote_detalle_principal", [Idioma.num(detalleBote.bote.cantidad)])
+                      : Idioma.tf("bote_detalle_side", [detalleBote.bote.numBote, Idioma.num(detalleBote.bote.cantidad)])
+                color: Tema.colorOroTexto
                 font.bold: true
-                font.pixelSize: 13 * Tema.escala
+                font.pixelSize: 16 * mesa.u
                 font.family: Tema.fuenteElegante
             }
             Repeater {
@@ -1116,29 +1225,31 @@ Item {
                 delegate: Row {
                     id: filaPart
                     required property var modelData
+                    readonly property bool gana: modelData.nombre === (detalleBote.bote ? detalleBote.bote.ganador : "")
                     width: contenidoDetalle.width
                     Text {
-                        width: parent.width * 0.5
-                        text: (filaPart.modelData.nombre === (detalleBote.bote ? detalleBote.bote.ganador : "") ? "★ " : "") + filaPart.modelData.nombre
-                        color: filaPart.modelData.nombre === (detalleBote.bote ? detalleBote.bote.ganador : "") ? Tema.colorAccent : Tema.colorTexto
-                        font.pixelSize: 12 * Tema.escala
+                        width: parent.width * 0.55
+                        text: filaPart.modelData.nombre
+                        color: filaPart.gana ? Tema.colorOroTexto : Tema.colorTexto
+                        font.pixelSize: 14 * mesa.u
+                        font.bold: filaPart.gana
                         font.family: Tema.fuenteElegante
                         elide: Text.ElideRight
                     }
                     Text {
-                        width: parent.width * 0.5
+                        width: parent.width * 0.45
                         horizontalAlignment: Text.AlignRight
-                        text: Idioma.tf("bote_puso", [filaPart.modelData.aporte])
+                        text: Idioma.tf("bote_puso", [Idioma.num(filaPart.modelData.aporte)])
                         color: Tema.colorTextoTenue
-                        font.pixelSize: 12 * Tema.escala
+                        font.pixelSize: 14 * mesa.u
                         font.family: Tema.fuenteElegante
                     }
                 }
             }
             Text {
-                text: detalleBote.bote && detalleBote.bote.ganador !== "" ? Idioma.tf("bote_gana", [detalleBote.bote.ganador, detalleBote.bote.premio]) : ""
-                color: Tema.colorAccent
-                font.pixelSize: 12 * Tema.escala
+                text: detalleBote.bote && detalleBote.bote.ganador !== "" ? Idioma.tf("bote_gana", [detalleBote.bote.ganador, Idioma.num(detalleBote.bote.premio)]) : ""
+                color: Tema.colorOroTexto
+                font.pixelSize: 14 * mesa.u
                 font.bold: true
                 font.family: Tema.fuenteElegante
             }
@@ -1146,84 +1257,66 @@ Item {
         MouseArea { anchors.fill: parent; onClicked: mesa.botePulsado = -1 }
     }
 
-    // La cinta del aviso (ALL-IN, gana, pierde, eliminado), al estilo "ficha de casino" de la app:
-    // sombra corta, metal de tres paradas, doble bisel (filo + hilo interior) y rombos en los extremos.
+    // La cinta: all-in, gana, pierde, eliminado. Ocupa el sitio del bote (que se
+    // aparta cuando es el resultado de la mano).
     Item {
         id: banda
+        property string tipo: "ganar"
         property string texto: ""
         property real retencionMs: 1800
-        property color colorBase: Tema.colorAccent
-        property color colorFilo: Tema.colorBorde
-        property color colorHilo: Tema.colorAccent
-        // Texto legible sobre el metal, sea claro u oscuro el tema.
-        readonly property color colorTextoBanda: (0.299 * colorBase.r + 0.587 * colorBase.g + 0.114 * colorBase.b) > 0.55
-                                                 ? "#1B1408" : "#FFFFFF"
+        readonly property bool esResultado: tipo === "ganar" || tipo === "perder"
+        readonly property bool metal: tipo === "ganar" || tipo === "allin"
         z: 20
         enabled: false
         opacity: 0
         visible: opacity > 0
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(mesa.width * 0.9, textoBanda.implicitWidth + 80 * Tema.escala)
-        height: 38 * Tema.escala
+        x: (mesa.width - width) / 2
+        y: mesa.yBote - height / 2
+        width: Math.min(mesa.width * 0.86, textoBanda.implicitWidth + 74 * mesa.u)
+        height: 34 * mesa.u * Math.min(1.25, mesa.holgura)
         transform: Translate { id: deslizaBanda; x: 0 }
 
-        Rectangle {   // sombra
+        Superficie {
             anchors.fill: parent
-            anchors.topMargin: 3 * Tema.escala
-            anchors.leftMargin: 2 * Tema.escala
-            radius: height / 2
-            color: Qt.rgba(0, 0, 0, 0.38)
+            radio: height / 2
+            tipo: banda.metal ? "oro" : "placa"
+            colorMetal: banda.tipo === "allin" ? Tema.colorPeligro : Tema.colorAccent
+            colorHilo: banda.tipo === "eliminado" ? Tema.colorPeligroTexto : Tema.colorAccent
+            fuerzaHilo: 0.8
         }
-        Rectangle {   // cuerpo metálico + filo exterior
-            id: cuerpoBanda
-            anchors.fill: parent
-            radius: height / 2
-            border.width: 2
-            border.color: banda.colorFilo
-            gradient: Gradient {
-                orientation: Gradient.Vertical
-                GradientStop { position: 0.0; color: Qt.lighter(banda.colorBase, 1.3) }
-                GradientStop { position: 0.55; color: banda.colorBase }
-                GradientStop { position: 1.0; color: Qt.darker(banda.colorBase, 1.25) }
-            }
-        }
-        Rectangle {   // hilo interior
-            anchors.fill: parent
-            anchors.margins: 4 * Tema.escala
-            radius: height / 2
-            color: "transparent"
-            border.width: 1
-            border.color: banda.colorHilo
-            opacity: 0.85
-        }
-        // Rombos ornamentales a los lados (dibujados, sin depender de ningún glifo).
+        readonly property color tinta: banda.tipo === "ganar" ? Tema.colorSobreOro : banda.tipo === "allin" ? "#FFFFFF"
+                                      : banda.tipo === "eliminado" ? Tema.colorPeligroTexto : Tema.colorTexto
         Repeater {
             model: 2
             delegate: Rectangle {
                 required property int index
-                width: 8 * Tema.escala
+                width: 7 * mesa.u
                 height: width
                 rotation: 45
-                color: banda.colorHilo
-                anchors.verticalCenter: parent.verticalCenter
-                x: index === 0 ? 16 * Tema.escala : parent.width - 16 * Tema.escala - width
+                color: banda.metal ? banda.tinta : Tema.colorOroTexto
+                y: (banda.height - height) / 2
+                x: index === 0 ? 17 * mesa.u : banda.width - 17 * mesa.u - width
             }
         }
         Text {
             id: textoBanda
             anchors.centerIn: parent
+            width: Math.min(implicitWidth, mesa.width * 0.86 - 70 * mesa.u)
+            horizontalAlignment: Text.AlignHCenter
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 9 * mesa.u
             text: banda.texto
-            color: banda.colorTextoBanda
+            color: banda.tinta
             font.bold: true
-            font.pixelSize: 15 * Tema.escala
-            font.letterSpacing: 1.2
+            font.pixelSize: 17 * mesa.u * Math.min(1.25, mesa.holgura)
             font.family: Tema.fuenteElegante
         }
         SequentialAnimation {
             id: animBanda
-            ScriptAction { script: { banda.opacity = 0; deslizaBanda.x = -90 * Tema.escala; } }
+            ScriptAction { script: { banda.opacity = 0; banda.scale = 0.86; deslizaBanda.x = -60 * mesa.u; } }
             ParallelAnimation {
                 NumberAnimation { target: banda; property: "opacity"; to: 1; duration: mesa.ms(150) }
+                NumberAnimation { target: banda; property: "scale"; to: 1; duration: mesa.ms(260); easing.type: Easing.OutBack }
                 NumberAnimation { target: deslizaBanda; property: "x"; to: 0; duration: mesa.ms(240); easing.type: Easing.OutBack }
             }
             PauseAnimation { duration: mesa.ms(banda.retencionMs) }
@@ -1231,12 +1324,14 @@ Item {
         }
     }
 
+    // El temblor del all-in grande: mueve el contenido, no el Item (que tiene anclas).
+    transform: Translate { id: temblor; x: 0 }
     SequentialAnimation {
         id: animTemblor
-        NumberAnimation { target: temblor; property: "x"; to: 5 * Tema.escala; duration: mesa.ms(35) }
-        NumberAnimation { target: temblor; property: "x"; to: -5 * Tema.escala; duration: mesa.ms(50) }
-        NumberAnimation { target: temblor; property: "x"; to: 3 * Tema.escala; duration: mesa.ms(45) }
-        NumberAnimation { target: temblor; property: "x"; to: -2 * Tema.escala; duration: mesa.ms(40) }
+        NumberAnimation { target: temblor; property: "x"; to: 5 * mesa.u; duration: mesa.ms(35) }
+        NumberAnimation { target: temblor; property: "x"; to: -5 * mesa.u; duration: mesa.ms(50) }
+        NumberAnimation { target: temblor; property: "x"; to: 3 * mesa.u; duration: mesa.ms(45) }
+        NumberAnimation { target: temblor; property: "x"; to: -2 * mesa.u; duration: mesa.ms(40) }
         NumberAnimation { target: temblor; property: "x"; to: 0; duration: mesa.ms(40) }
     }
 

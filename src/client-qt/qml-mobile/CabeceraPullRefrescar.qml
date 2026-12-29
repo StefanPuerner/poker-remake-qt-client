@@ -49,19 +49,22 @@ Item {
         anchors.centerIn: parent
         spacing: 8 * Tema.escala
         visible: cabecera.height > 4
-        Text {
+        IconoLinea {
             anchors.verticalCenter: parent.verticalCenter
-            text: cabecera.refrescando ? "..." : (cabecera.listo ? "v" : "^")
-            color: Tema.colorAccent
-            font.bold: true
-            font.pixelSize: 13 * Tema.escala
+            width: 17 * Tema.escala
+            height: width
+            nombre: "refrescar"
+            color: Tema.colorOroTexto
+            rotation: cabecera.refrescando ? 0 : cabecera.listo ? 180 : 0
+            Behavior on rotation { NumberAnimation { duration: 160 } }
+            RotationAnimation on rotation { running: cabecera.refrescando; loops: Animation.Infinite; from: 0; to: 360; duration: 900 }
         }
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            text: cabecera.refrescando ? "Actualizando"
-                                        : (cabecera.listo ? "Suelta para actualizar" : "Desliza para actualizar")
+            text: cabecera.refrescando ? Idioma.t("tirar_actualizando")
+                                        : (cabecera.listo ? Idioma.t("tirar_suelta") : Idioma.t("tirar_desliza"))
             color: Tema.colorTextoTenue
-            font.pixelSize: 11 * Tema.escala
+            font.pixelSize: 13 * Tema.escala
         }
     }
 }

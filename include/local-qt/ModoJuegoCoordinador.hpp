@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include <QDateTime>
+#include <QGuiApplication>
 #include <QObject>
 #include <QQmlContext>
 #include <QSettings>
@@ -43,6 +45,7 @@ class ModoJuegoCoordinador : public QObject {
   // refrescaría al iniciar/cerrar sesión.
   Q_PROPERTY(bool hayIdentidadCacheada READ hayIdentidadCacheada NOTIFY identidadCacheadaCambio)
   Q_PROPERTY(QString usernameCacheado READ usernameCacheado NOTIFY identidadCacheadaCambio)
+  Q_PROPERTY(int accountIdCacheado READ accountIdCacheado NOTIFY identidadCacheadaCambio)
   // XP ganado sin conexión, pendiente de entregar. Se consulta aquí y no en
   // "redcliente" porque hay que leerlo justo cuando redcliente es el
   // NetworkClient (al iniciar sesión), mientras que el dato vive en el
@@ -62,6 +65,11 @@ class ModoJuegoCoordinador : public QObject {
   ModoJuegoCoordinador(QQmlContext* contexto, NetworkClient* clienteRed,
                        LocalGameClient* clienteLocal, QObject* parent = nullptr)
       : QObject(parent), contexto_(contexto), clienteRed_(clienteRed), clienteLocal_(clienteLocal) {
+    if (qGuiApp) {
+      connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState estado) {
+        if (estado == Qt::ApplicationActive) clienteRed_->vigilarPresencia();
+      });
+    }
     // Estadísticas/loadout: se cachean en cuanto el servidor los manda.
     connect(clienteRed_, &NetworkClient::estadisticasCuentaCambiaron, this, [this]() {
       clienteLocal_->cachearIdentidad(usernameSesion_, clienteRed_->estadisticasCuenta(), {});
@@ -77,13 +85,23 @@ class ModoJuegoCoordinador : public QObject {
             [this](QVariantList logros) { clienteLocal_->cachearLogros(logros); });
     connect(clienteRed_, &NetworkClient::tiendaActualizada, this,
             [this](QVariantList tienda) { clienteLocal_->cachearTienda(tienda); });
+    connect(clienteRed_, &NetworkClient::temporadaCambio, this,
+            [this]() { clienteLocal_->cachearTemporada(clienteRed_->temporada()); });
     // El username no tiene getter en NetworkClient -- llega por estas dos
     // señales al autenticarse (y por nombreAsignado si el servidor lo
     // sanea). Se recuerda aquí para acompañar a los dos mapas de arriba.
     connect(clienteRed_, &NetworkClient::loginOk, this,
-            [this](int, QString username, QString) { recordarUsername(username); });
+            [this](int id, QString username, QString) { recordarCuenta(id, username); });
     connect(clienteRed_, &NetworkClient::registroOk, this,
-            [this](int, QString username, QString) { recordarUsername(username); });
+            [this](int id, QString username, QString) { recordarCuenta(id, username); });
+    // Las fotos propias, para las partidas locales. La de cada tipo llega por su cuenta: la que
+    // todavía no haya contestado el servidor se deja como estaba.
+    connect(clienteRed_, &NetworkClient::fotoPerfilActualizada, this, [this](int id) {
+      if (id != accountIdSesion_ || id <= 0) return;
+      clienteLocal_->cachearFotos(
+          id, clienteRed_->tieneFotoPedida(id, false) ? clienteRed_->fotoBase64Cacheada(id) : clienteLocal_->fotoBase64Cacheada(id),
+          clienteRed_->tieneFotoPedida(id, true) ? clienteRed_->fotoMesaBase64Cacheada(id) : clienteLocal_->fotoMesaBase64Cacheada(id));
+    });
     connect(clienteRed_, &NetworkClient::nombreAsignado, this,
             [this](QString nombre) { recordarUsername(nombre); });
     // Cerrar sesión borra la identidad cacheada: sin esto se podría seguir
@@ -106,6 +124,13 @@ class ModoJuegoCoordinador : public QObject {
   /// para la partida local que arranque a continuación, antes de que `redcliente` sea el cliente local.
   Q_INVOKABLE void setPausasAnimacion(bool activas) { LocalGameObserver::setPausasActivas(activas); }
 
+  /// Qué están viendo los amigos que haces. Aquí y no en "redcliente": durante un reto ese es el
+  /// cliente local, y la presencia la sigue llevando el de red.
+  Q_INVOKABLE void setActividad(const QString& actividad) { clienteRed_->setActividadPresencia(actividad); }
+
+  /// Ver NetworkClient::setEscenaOcupada().
+  Q_INVOKABLE void setEscenaOcupada(bool ocupada) { clienteRed_->setEscenaOcupada(ocupada); }
+
   Q_INVOKABLE void activarModoLocal() {
     contexto_->setContextProperty("redcliente", clienteLocal_);
     // Reanunciar la identidad cacheada DESPUÉS del swap: los
@@ -124,6 +149,7 @@ class ModoJuegoCoordinador : public QObject {
 
   bool hayIdentidadCacheada() const { return clienteLocal_->hayIdentidadCacheada(); }
   QString usernameCacheado() const { return clienteLocal_->usernameCacheado(); }
+  int accountIdCacheado() const { return clienteLocal_->accountIdCacheado(); }
   int xpOfflinePendiente() const { return clienteLocal_->xpOfflinePendiente(); }
   bool ganoPartidaPendienteOffline() const { return clienteLocal_->ganoPartidaPendienteOffline(); }
   QStringList logrosPendientesOffline() const { return clienteLocal_->logrosPendientesOffline(); }
@@ -164,6 +190,26 @@ class ModoJuegoCoordinador : public QObject {
   void boteSinShowdownPendienteOfflineCambio();
 
  private:
+  void recordarCuenta(int accountId, const QString& username) {
+    accountIdSesion_ = accountId;
+    // Otra cuenta: sus fotos llegan enseguida; mientras, que no salgan las de la anterior.
+    const bool conocida = accountId == clienteLocal_->accountIdCacheado();
+    if (!conocida) clienteLocal_->cachearFotos(accountId, QString(), QString());
+    recordarUsername(username);
+    if (conocida) sembrar(accountId);
+  }
+
+  /// Entra con lo último que se vio en este dispositivo; el servidor lo pone al día enseguida.
+  void sembrar(int accountId) {
+    QVariantMap temporada = clienteLocal_->temporadaCacheada();
+    if (temporada.value("termina").toDouble() < QDateTime::currentSecsSinceEpoch()) temporada.clear();
+    if (!temporada.isEmpty()) temporada["sin_ver"] = 0;  // el final se abre solo con el dato fresco
+    clienteRed_->sembrarFoto(accountId, false, clienteLocal_->fotoBase64Cacheada(accountId));
+    clienteRed_->sembrarFoto(accountId, true, clienteLocal_->fotoMesaBase64Cacheada(accountId));
+    clienteRed_->sembrarCuenta(clienteLocal_->estadisticasCuenta(), clienteLocal_->loadoutMarco(), temporada,
+                               clienteLocal_->logrosCacheados(), clienteLocal_->tiendaCacheada());
+  }
+
   void recordarUsername(const QString& username) {
     if (username.isEmpty() || username == usernameSesion_) return;
     usernameSesion_ = username;
@@ -173,10 +219,15 @@ class ModoJuegoCoordinador : public QObject {
 
   void olvidarIdentidad() {
     usernameSesion_.clear();
+    accountIdSesion_ = 0;
     QSettings ajustes;
     ajustes.remove("offline/username");
+    ajustes.remove("offline/accountId");
     ajustes.remove("offline/estadisticasCuenta");
     ajustes.remove("offline/loadoutMarco");
+    ajustes.remove("offline/temporada");
+    ajustes.remove("offline/tienda");
+    ajustes.remove("offline/logros");
     clienteLocal_->olvidarIdentidadCacheada();
     emit identidadCacheadaCambio();
   }
@@ -184,5 +235,6 @@ class ModoJuegoCoordinador : public QObject {
   QQmlContext* contexto_;         ///< No poseído.
   NetworkClient* clienteRed_;     ///< No poseído -- el de main.cpp.
   LocalGameClient* clienteLocal_; ///< No poseído -- el de main.cpp.
+  int accountIdSesion_ = 0;
   QString usernameSesion_;        ///< Última identidad autenticada de ESTA ejecución.
 };

@@ -27,14 +27,6 @@ double unif() {
 
 double sigmoide(double x) { return 1.0 / (1.0 + std::exp(-x)); }
 
-/// Decide con una transición suave alrededor de un umbral: lejos de él es casi
-/// determinista, cerca es una moneda al aire. Un bot con umbrales duros es
-/// legible; con una "temperatura" pequeña deja de serlo sin jugar mal.
-bool superaUmbral(double valor, double umbral, double temp) {
-  if (temp <= 1e-9) return valor >= umbral;
-  return unif() < sigmoide((valor - umbral) / temp);
-}
-
 /// Mayor carta de una escalera dentro de una máscara de valores (bit 12 = As),
 /// contando el As como 1 (rueda). -1 si no hay escalera.
 int altaEscalera(int mascara) {
@@ -217,198 +209,472 @@ double DecisionEngine::percentilPreflop(const Carta& a, const Carta& b) {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-//  Rasgos por dificultad
+//  Rasgos: la dificultad (cómo de bien juega) y el carácter (cómo le gusta jugar)
 // ═════════════════════════════════════════════════════════════════════════════
 
 namespace {
 
-/// La dificultad son rasgos de juego, no "cuánto calcula". FACIL paga de más y
-/// se le nota lo que tiene; EXPERTO mezcla, lee el tamaño y se adapta.
+/// La dificultad son rasgos de juego, no "cuánto calcula".
 struct Rasgos {
-  int simulaciones;       ///< Muestras Monte Carlo (más = menos ruido en la equity).
-  bool leeApuesta;        ///< El rango del rival depende del tamaño de su apuesta.
-  double gammaFijo;       ///< Sesgo del rango si no lee la apuesta.
-  double margenCall;      ///< Se suma a la equity exigida (negativo = paga de más).
-  double temp;            ///< Ruido de las decisiones cerca del umbral.
-  double faroles;         ///< Frecuencia base de farol/semifarol.
-  double umbralValor;     ///< Equity mínima para apostar por valor.
-  double umbralSubida;    ///< Equity mínima para subir por valor ante una apuesta.
-  double cbet;            ///< Frecuencia de apuesta de continuación (heads-up).
-  double aperturaMult;    ///< Anchura del rango de apertura preflop.
-  double limp;            ///< Fracción de manos con las que iguala en vez de subir.
-  double kCall;           ///< Anchura del rango con el que iguala una subida preflop.
-  double k3bet;           ///< Anchura del rango con el que re-sube preflop.
-  double blandura;        ///< Cuánto defiende (MDF) ante apuestas pequeñas.
-  bool usaPerfiles;
-  bool subeSobrePequenas; ///< Sube de farol sobre apuestas mínimas.
-  bool ocultaValor;       ///< Varía el tamaño y a veces retrasa la mano fuerte.
+  int simulaciones;    ///< Muestras Monte Carlo (más = menos ruido en la equity).
+  bool leeLaMano;      ///< Deduce qué lleva cada uno de lo que ha ido haciendo.
+  double paciencia;    ///< Ocasiones que necesita ver para fiarse de lo observado (0 = no observa).
+  double margen;       ///< Ventaja que exige al igualar, en fracción de bote (negativo = paga de más).
+  double ruido;        ///< Error al comparar jugadas, en fracción de bote.
+  double faroles;      ///< Frecuencia base de farol cuando no le sale ni bien ni mal.
+  double apertura;     ///< Anchura de las manos con las que abre.
+  double limp;         ///< Fracción de manos con las que solo iguala la ciega.
+  double k3bet;        ///< Anchura con la que vuelve a subir antes del flop.
+  double riesgo;       ///< Miedo a jugarse la pila (ver Mesa::riesgo).
+  double timidez;      ///< Reparo a subir sobre una apuesta, en fracción de bote.
+  bool variaTamano;    ///< Varía lo que apuesta; si no, se le nota la mano.
 };
 
 Rasgos rasgosDe(DificultadBots d) {
   switch (d) {
     case DificultadBots::FACIL:
-      return {150, false, 0.55, -0.07, 0.07, 0.02, 0.66, 0.80, 0.30,
-              0.50, 0.50, 1.6, 0.07, 0.90, false, false, false};
+      return {150, false, 0.0, -0.05, 0.10, 0.04, 0.80, 0.34, 0.10, 1.5, 0.25, false};
     case DificultadBots::NORMAL:
-      return {350, true, 0.0, 0.02, 0.035, 0.09, 0.62, 0.74, 0.60,
-              0.75, 0.30, 1.55, 0.13, 0.75, false, false, true};
+      return {300, true, 6.0, -0.04, 0.07, 0.30, 0.95, 0.16, 0.16, 1.20, 0.10, true};
     default:  // EXPERTO
-      return {600, true, 0.0, 0.01, 0.02, 0.17, 0.58, 0.70, 0.55,
-              0.80, 0.22, 1.50, 0.16, 0.65, true, true, true};
+      return {500, true, 5.0, 0.005, 0.015, 0.70, 1.05, 0.06, 0.20, 0.80, 0.08, true};
   }
 }
 
-double factorPersonalidad(Comportamiento n) {
-  return n == Comportamiento::AGRESIVO ? 1.25 : (n == Comportamiento::SEGURO ? 0.80 : 1.0);
+/// El carácter no hace jugar mejor ni peor: desplaza las mismas decisiones.
+struct Caracter {
+  double apertura = 1.0;
+  double faroles = 1.0;
+  double margen = 0.0;  ///< Se suma a Rasgos::margen.
+  double limp = 1.0;
+  double tamano = 1.0;  ///< Apuestas más grandes o más pequeñas.
+  double lento = 0.0;   ///< Frecuencia con la que esconde una mano muy fuerte.
+};
+
+Caracter caracterDe(Comportamiento c) {
+  switch (c) {
+    case Comportamiento::SEGURO:   return {0.75, 0.50, 0.020, 0.7, 0.95, 0.05};
+    case Comportamiento::AGRESIVO: return {1.25, 1.60, -0.005, 0.5, 1.15, 0.03};
+    case Comportamiento::PAGADOR:  return {0.85, 0.35, -0.045, 1.8, 0.90, 0.12};
+    case Comportamiento::TRAMPOSO: return {1.00, 1.35, 0.000, 1.2, 1.00, 0.45};
+    default:                       return {1.00, 1.00, 0.000, 1.0, 1.00, 0.10};
+  }
+}
+
+double gauss() { return std::normal_distribution<double>(0.0, 1.0)(generador()); }
+
+/// Frecuencia estimada: parte de la típica y se acerca a la observada según se
+/// acumulan ocasiones. Con paciencia 0 no se aprende nada.
+double frecuencia(double tipica, int veces, int ocasiones, double paciencia) {
+  if (paciencia <= 0.0 || ocasiones <= 0) return tipica;
+  return (tipica * paciencia + veces) / (paciencia + ocasiones);
 }
 
 }  // namespace
 
 // ═════════════════════════════════════════════════════════════════════════════
-//  Rango del rival y equity
+//  Qué puede llevar cada rival
 // ═════════════════════════════════════════════════════════════════════════════
 
 namespace {
 
-struct Evaluacion {
-  double equity = 0.5;       ///< Probabilidad de ganar (empates a la mitad) contra el rango.
-  double fuerzaAhora = 0.5;  ///< Con la mesa actual, fracción de manos del rival que vencemos.
-};
-
-/// Equity de @p mias contra @p rivales rivales con rango sesgado hacia manos
-/// fuertes por q^gamma (q = percentil de fuerza SOBRE LA MESA ACTUAL).
-Evaluacion evaluarContraRango(const std::array<int, 2>& mias, const std::vector<int>& mesa,
-                              int rivales, double gamma, int simulaciones) {
-  Evaluacion ev;
-  const int nMesa = static_cast<int>(mesa.size());
-  std::uint64_t usadas = 0;
-  usadas |= 1ULL << mias[0];
-  usadas |= 1ULL << mias[1];
-  for (int c : mesa) usadas |= 1ULL << c;
-
-  std::vector<int> libres;
-  libres.reserve(52);
-  for (int c = 0; c < 52; ++c) {
-    if (!(usadas & (1ULL << c))) libres.push_back(c);
-  }
-  const int nl = static_cast<int>(libres.size());
-
-  // Puntuación de cada mano posible del rival sobre la mesa actual.
-  struct Combo { int a, b; long long puntos; double peso; };
-  std::vector<Combo> combos;
-  combos.reserve(static_cast<std::size_t>(nl * (nl - 1) / 2));
-  int buf[7];
-  for (int i = 0; i < nMesa; ++i) buf[i] = mesa[i];
-  for (int i = 0; i < nl; ++i) {
-    for (int j = i + 1; j < nl; ++j) {
-      buf[nMesa] = libres[i];
-      buf[nMesa + 1] = libres[j];
-      combos.push_back({libres[i], libres[j], DecisionEngine::puntuarRapido(buf, nMesa + 2), 1.0});
-    }
-  }
-  if (combos.empty()) return ev;
-
-  buf[nMesa] = mias[0];
-  buf[nMesa + 1] = mias[1];
-  const long long mio = DecisionEngine::puntuarRapido(buf, nMesa + 2);
-
-  // Percentil de cada mano (0..1) por orden de fuerza; los empates comparten.
-  std::sort(combos.begin(), combos.end(),
-            [](const Combo& x, const Combo& y) { return x.puntos < y.puntos; });
-  const double total = static_cast<double>(combos.size());
-  double batidos = 0.0;
-  for (std::size_t i = 0; i < combos.size();) {
-    std::size_t j = i;
-    while (j < combos.size() && combos[j].puntos == combos[i].puntos) ++j;
-    double q = ((static_cast<double>(i) + static_cast<double>(j)) * 0.5) / total;  // percentil medio
-    double peso = gamma <= 1e-9 ? 1.0 : std::pow(std::max(q, 1e-3), gamma);
-    for (std::size_t k = i; k < j; ++k) combos[k].peso = peso;
-    if (combos[i].puntos < mio) batidos += static_cast<double>(j - i);
-    else if (combos[i].puntos == mio) batidos += 0.5 * static_cast<double>(j - i);
-    i = j;
-  }
-  ev.fuerzaAhora = batidos / total;
-
-  std::vector<double> acumulado(combos.size());
-  double suma = 0.0;
-  for (std::size_t i = 0; i < combos.size(); ++i) {
-    suma += combos[i].peso;
-    acumulado[i] = suma;
-  }
-
-  // Río: no queda nada por salir, la equity es exacta contra el rango ponderado.
-  if (nMesa == 5) {
-    double gana = 0.0;
-    for (const Combo& c : combos) {
-      if (c.puntos < mio) gana += c.peso;
-      else if (c.puntos == mio) gana += 0.5 * c.peso;
-    }
-    double e = gana / suma;
-    ev.equity = rivales <= 1 ? e : std::pow(e, rivales);
-    return ev;
-  }
-
-  // Calle intermedia: Monte Carlo con rivales sacados del rango y el resto de
-  // la mesa al azar.
-  auto muestrear = [&](std::uint64_t ocupadas, int& a, int& b) {
-    for (int intento = 0; intento < 12; ++intento) {
-      double x = unif() * suma;
-      std::size_t idx = static_cast<std::size_t>(
-          std::lower_bound(acumulado.begin(), acumulado.end(), x) - acumulado.begin());
-      if (idx >= combos.size()) idx = combos.size() - 1;
-      const Combo& c = combos[idx];
-      if (!(ocupadas & (1ULL << c.a)) && !(ocupadas & (1ULL << c.b))) {
-        a = c.a;
-        b = c.b;
-        return true;
+/// Percentil preflop de cada pareja de cartas, calculado una sola vez.
+const std::array<float, 52 * 52>& tablaPercentiles() {
+  static const std::array<float, 52 * 52> tabla = [] {
+    std::array<float, 52 * 52> t{};
+    const auto& orden = tablaChen();
+    for (int a = 0; a < 52; ++a) {
+      for (int b = 0; b < 52; ++b) {
+        if (a == b) continue;
+        const double s = puntuarChen(a >> 2, b >> 2, (a & 3) == (b & 3));
+        const auto lo = std::lower_bound(orden.begin(), orden.end(), s) - orden.begin();
+        const auto hi = std::upper_bound(orden.begin(), orden.end(), s) - orden.begin();
+        t[static_cast<std::size_t>(a * 52 + b)] =
+            static_cast<float>(0.5 * static_cast<double>(lo + hi) / static_cast<double>(orden.size()));
       }
     }
-    return false;
-  };
-
-  double ganadas = 0.0;
-  int hechas = 0;
-  const int faltan = 5 - nMesa;
-  for (int s = 0; s < simulaciones; ++s) {
-    std::uint64_t ocupadas = usadas;
-    int manos[4][2];
-    int nr = 0;
-    for (int r = 0; r < rivales && r < 4; ++r) {
-      int a = 0, b = 0;
-      if (!muestrear(ocupadas, a, b)) break;
-      manos[nr][0] = a;
-      manos[nr][1] = b;
-      ++nr;
-      ocupadas |= (1ULL << a) | (1ULL << b);
-    }
-    if (nr == 0) continue;
-
-    int siete[7];
-    for (int i = 0; i < nMesa; ++i) siete[i] = mesa[i];
-    for (int i = 0; i < faltan; ++i) {
-      int c;
-      do { c = static_cast<int>(generador()() % 52); } while (ocupadas & (1ULL << c));
-      ocupadas |= 1ULL << c;
-      siete[nMesa + i] = c;
-    }
-
-    siete[5] = mias[0];
-    siete[6] = mias[1];
-    long long m = DecisionEngine::puntuarRapido(siete, 7);
-    double resultado = 1.0;
-    for (int r = 0; r < nr; ++r) {
-      siete[5] = manos[r][0];
-      siete[6] = manos[r][1];
-      long long o = DecisionEngine::puntuarRapido(siete, 7);
-      if (o > m) { resultado = 0.0; break; }
-      if (o == m) resultado = 0.5;
-    }
-    ganadas += resultado;
-    ++hechas;
-  }
-  ev.equity = hechas > 0 ? ganadas / hechas : 0.5;
-  return ev;
+    return t;
+  }();
+  return tabla;
 }
+
+/// Probabilidad aproximada de completar color o escalera con lo que falta.
+double opcionDeProyecto(const int* cartas, int n) {
+  if (n < 5 || n > 6) return 0.0;  // solo flop y turn
+  int palos[4] = {0}, mascara = 0;
+  for (int i = 0; i < n; ++i) {
+    ++palos[cartas[i] & 3];
+    mascara |= 1 << (cartas[i] >> 2);
+  }
+  const bool turn = n == 6;
+  double p = 0.0;
+  for (int k = 0; k < 4; ++k) {
+    if (palos[k] == 4) p = turn ? 0.20 : 0.36;
+  }
+  if (altaEscalera(mascara) < 0) {
+    int huecos = 0;
+    for (int v = 0; v < 13; ++v) {
+      if (!(mascara & (1 << v)) && altaEscalera(mascara | (1 << v)) >= 0) ++huecos;
+    }
+    if (huecos >= 2) p = std::max(p, turn ? 0.17 : 0.31);
+    else if (huecos == 1) p = std::max(p, turn ? 0.08 : 0.16);
+  }
+  return p;
+}
+
+struct Combo {
+  int a, b;
+  float ph;  ///< Percentil antes del flop.
+};
+
+/// Fuerza de cada combinación en una calle: percentil 0-1, contando los proyectos.
+struct FuerzaCalle {
+  std::vector<float> q;
+  bool lista = false;
+};
+
+/// Un rival y lo que creemos que lleva.
+struct RivalLeido {
+  std::vector<double> acumulado;  ///< Pesos acumulados sobre los combos.
+  double suma = 0.0;
+  double saldo = 0.0;
+  double falta = 0.0;       ///< Lo que le falta para igualar la apuesta actual.
+  double anchoPre = 1.0;    ///< Fracción de manos que representa antes del flop.
+  bool allIn = false;
+  bool haActuado = false;   ///< Ya ha hablado en esta mano.
+  const PerfilJugador* perfil = nullptr;
+};
+
+/// Una mano simulada: qué parte del bote me llevo y qué tiene cada rival.
+struct Muestra {
+  float parte;       ///< Contra todos a la vez.
+  float gano[8];     ///< Contra cada uno por separado (0, 0.5 o 1).
+  float fuerza[8];   ///< Percentil de cada uno (preflop o sobre la mesa actual).
+};
+
+/// Lo que se sabe de la mano desde mi sitio.
+struct Lectura {
+  std::vector<RivalLeido> rivales;
+  std::vector<Muestra> muestras;
+  double equity = 0.5;
+  double fuerzaAhora = 0.5;
+};
+
+class Lector {
+ public:
+  Lector(const GameState& st, const std::array<int, 2>& mias, const std::vector<int>& mesa,
+         const ContextoBot& ctx, const Rasgos& rg)
+      : st_(st), mias_(mias), mesa_(mesa), rg_(rg), BB_(std::max(1, st.ciegaGrande)) {
+    usadas_ = (1ULL << mias[0]) | (1ULL << mias[1]);
+    for (int c : mesa) usadas_ |= 1ULL << c;
+    int libres[52];
+    int nl = 0;
+    for (int c = 0; c < 52; ++c) {
+      if (!(usadas_ & (1ULL << c))) libres[nl++] = c;
+    }
+    const auto& ph = tablaPercentiles();
+    combos_.reserve(static_cast<std::size_t>(nl * (nl - 1) / 2));
+    for (int i = 0; i < nl; ++i) {
+      for (int j = i + 1; j < nl; ++j) {
+        combos_.push_back({libres[i], libres[j], ph[static_cast<std::size_t>(libres[i] * 52 + libres[j])]});
+      }
+    }
+    perfiles_ = rg.paciencia > 0.0 ? ctx.perfiles : nullptr;
+  }
+
+  Lectura leer() {
+    Lectura l;
+    prepararRivales(l);
+    if (mesa_.size() >= 3) l.fuerzaAhora = fuerzaPropia();
+    simular(l);
+    return l;
+  }
+
+ private:
+  const GameState& st_;
+  const std::array<int, 2>& mias_;
+  const std::vector<int>& mesa_;
+  const Rasgos& rg_;
+  const int BB_;
+  std::uint64_t usadas_ = 0;
+  std::vector<Combo> combos_;
+  FuerzaCalle calles_[3];
+  const std::map<std::string, PerfilJugador>* perfiles_ = nullptr;
+  bool caraACara_ = false;  ///< La mano se empezó entre dos.
+
+  const PerfilJugador* perfilDe(const std::string& nombre) const {
+    if (!perfiles_) return nullptr;
+    auto it = perfiles_->find(nombre);
+    return it == perfiles_->end() ? nullptr : &it->second;
+  }
+
+  /// Percentil de cada combo con las @p n primeras comunitarias.
+  const std::vector<float>& fuerzaEn(int n) {
+    FuerzaCalle& f = calles_[n - 3];
+    if (f.lista) return f.q;
+    const std::size_t total = combos_.size();
+    std::vector<std::pair<long long, std::uint32_t>> orden(total);
+    f.q.assign(total, 0.0f);
+    int buf[7];
+    for (int i = 0; i < n; ++i) buf[i] = mesa_[static_cast<std::size_t>(i)];
+    for (std::size_t i = 0; i < total; ++i) {
+      buf[n] = combos_[i].a;
+      buf[n + 1] = combos_[i].b;
+      orden[i] = {DecisionEngine::puntuarRapido(buf, n + 2), static_cast<std::uint32_t>(i)};
+    }
+    std::sort(orden.begin(), orden.end());
+    for (std::size_t i = 0; i < total;) {
+      std::size_t j = i;
+      while (j < total && orden[j].first == orden[i].first) ++j;
+      const float q = static_cast<float>(0.5 * static_cast<double>(i + j) / static_cast<double>(total));
+      for (std::size_t k = i; k < j; ++k) f.q[orden[k].second] = q;
+      i = j;
+    }
+    if (n < 5) {
+      // Un proyecto se juega como una mano mejor de lo que es ahora.
+      for (std::size_t i = 0; i < total; ++i) {
+        buf[n] = combos_[i].a;
+        buf[n + 1] = combos_[i].b;
+        const double p = opcionDeProyecto(buf, n + 2);
+        f.q[i] = static_cast<float>(1.0 - (1.0 - f.q[i]) * (1.0 - 1.3 * p));
+      }
+    }
+    f.lista = true;
+    return f.q;
+  }
+
+  double fuerzaPropia() const {
+    int buf[7];
+    const int n = static_cast<int>(mesa_.size());
+    for (int i = 0; i < n; ++i) buf[i] = mesa_[static_cast<std::size_t>(i)];
+    buf[n] = mias_[0];
+    buf[n + 1] = mias_[1];
+    const long long mio = DecisionEngine::puntuarRapido(buf, n + 2);
+    double batidos = 0.0;
+    for (const Combo& c : combos_) {
+      buf[n] = c.a;
+      buf[n + 1] = c.b;
+      const long long suyo = DecisionEngine::puntuarRapido(buf, n + 2);
+      batidos += suyo < mio ? 1.0 : (suyo == mio ? 0.5 : 0.0);
+    }
+    return batidos / static_cast<double>(combos_.size());
+  }
+
+  // ── Antes del flop: cada acción deja una franja de manos ────────────────
+  void leerPreflop(std::vector<double>& w, const JugadaMano& m, RivalLeido& r, bool caraACara) const {
+    const double veces = static_cast<double>(m.apuestaTotal) / BB_;  // apuesta en ciegas
+    const PerfilJugador* p = r.perfil;
+    const double k = p ? rg_.paciencia : 0.0;
+    auto franja = [&](double ancho, double techo) {
+      ancho = std::clamp(ancho, 0.02, 1.0);
+      r.anchoPre = std::min(r.anchoPre, ancho);
+      for (std::size_t i = 0; i < w.size(); ++i) {
+        const double ph = combos_[i].ph;
+        w[i] *= 0.012 + sigmoide((ph - (1.0 - ancho)) / 0.035) * (ph > 0.95 ? techo : 1.0);
+      }
+    };
+    if (m.tipo == TipoAccion::RAISE) {
+      const bool enorme = m.cantidad > 4 * m.boteAntes;
+      double tipica = m.subidasAntes == 0
+                          ? std::clamp((caraACara ? 0.52 : 0.28) * std::pow(2.5 / std::max(veces, 1.2), 0.70), 0.05, 0.75)
+                          : (m.subidasAntes == 1 ? 0.10 : 0.045);
+      if (p) {
+        if (enorme) tipica = frecuencia(tipica, p->preEnormes, p->preSinSubida + p->preAnteSubida, k);
+        else if (m.subidasAntes == 0) tipica = frecuencia(tipica, p->preAbre, p->preSinSubida, k);
+        else tipica = frecuencia(tipica, p->preResube, p->preAnteSubida, k);
+      }
+      franja(tipica, 1.0);
+    } else if (m.tipo == TipoAccion::CALL && m.subidasAntes > 0) {
+      double ancho = std::clamp(0.42 * std::pow(2.5 / std::max(veces, 1.2), 0.55), 0.07, 0.8);
+      if (p) ancho = frecuencia(ancho, p->prePaga, p->preAnteSubida, k);
+      franja(ancho, veces > 8.0 ? 1.0 : 0.45);  // con lo mejor habría vuelto a subir
+    } else if (m.tipo == TipoAccion::CALL) {
+      r.anchoPre = std::min(r.anchoPre, 0.7);
+      for (std::size_t i = 0; i < w.size(); ++i) {
+        const double ph = combos_[i].ph;
+        w[i] *= (0.30 + 0.70 * sigmoide((ph - 0.35) / 0.06)) * (ph > 0.92 ? 0.35 : 1.0);
+      }
+    } else {
+      for (std::size_t i = 0; i < w.size(); ++i) {
+        if (combos_[i].ph > 0.90f) w[i] *= 0.5;  // la ciega grande no subió pudiendo
+      }
+    }
+  }
+
+  // ── Después del flop: cuanto más grande la apuesta, más fuerte la mano ──
+  void leerPostflop(std::vector<double>& w, const JugadaMano& m, const RivalLeido& r, int nMesa) {
+    const std::vector<float>& q = fuerzaEn(nMesa);
+    const PerfilJugador* p = r.perfil;
+    const double k = p ? rg_.paciencia : 0.0;
+    // Entre dos se apuesta con mucho menos que en una mesa llena.
+    const double base = caraACara_ ? 0.52 : 0.38;
+    const double apuesta = p ? frecuencia(base, p->postApuesta, p->postLibre, k) : base;
+    if (m.tipo == TipoAccion::RAISE) {
+      const double b = static_cast<double>(m.cantidad - m.aPagar) / std::max(1, m.boteAntes + m.aPagar);
+      // En Fixed-Limit todas miden lo mismo: el tamaño no dice nada.
+      double g = st_.reglas.tipoLimite == TipoLimite::LIMITE_FIJO
+                     ? 0.9
+                     : 0.20 + 1.45 * std::pow(std::min(b, 1.0), 0.8) + 0.25 * std::max(0.0, std::min(b, 3.0) - 1.0);
+      if (m.subidasAntes == 0) {
+        // Quien apuesta con todo no dice nada al apostar.
+        g *= std::clamp((1.0 - apuesta) / 0.62, 0.0, 1.35);
+      } else {
+        g += 0.55 * m.subidasAntes;
+        const double resube = p ? frecuencia(0.10, p->postResube, p->postAnte, k) : 0.10;
+        g *= std::clamp((1.0 - resube) / 0.90, 0.0, 1.1);
+      }
+      if (r.allIn) g += 0.2 * std::clamp((1.0 - apuesta) / 0.62, 0.0, 1.0);
+      for (std::size_t i = 0; i < w.size(); ++i) w[i] *= std::pow(std::max(0.02, static_cast<double>(q[i])), g);
+    } else if (m.tipo == TipoAccion::CALL) {
+      const double b = static_cast<double>(m.aPagar) / std::max(1, m.boteAntes - m.aPagar);
+      const double t = seRetira(b, r);
+      for (std::size_t i = 0; i < w.size(); ++i) {
+        w[i] *= (0.06 + 0.94 * sigmoide((q[i] - t) / 0.07)) * (q[i] > 0.96f ? 0.7 : 1.0);
+      }
+    } else if (m.tipo == TipoAccion::CHECK) {
+      // Pasó: algo menos de manos fuertes, tanto menos cuanto más suele apostar.
+      const double baja = std::min(0.75, 0.45 * apuesta / 0.38);
+      for (std::size_t i = 0; i < w.size(); ++i) w[i] *= 1.0 - baja * sigmoide((q[i] - 0.75) / 0.05);
+    }
+  }
+
+ public:
+  /// Fracción de manos que un rival abandona ante una apuesta de @p b botes.
+  double seRetira(double b, const RivalLeido& r) const {
+    const double tipica = 0.95 * b / (1.0 + b);
+    if (!r.perfil) return tipica;
+    // Lo observado mezcla tamaños: se aplica como desviación sobre lo típico (0.38).
+    const double visto = frecuencia(0.38, r.perfil->postRetira, r.perfil->postAnte, rg_.paciencia);
+    return std::clamp(tipica + (visto - 0.38), 0.02, 0.95);
+  }
+
+ private:
+  void prepararRivales(Lectura& l) {
+    std::vector<RivalEnMano> vivos = st_.rivales;
+    const int aPagar = std::max(0, st_.apuestaAIgualar - st_.miApuestaEnRonda);
+    const bool sinHistoria = vivos.empty();
+    if (sinHistoria) {
+      // Estado suelto (tests, herramientas): se inventa lo mínimo coherente.
+      for (int i = 1; i < std::max(2, st_.numJugadoresActivos); ++i) {
+        vivos.push_back({i == 1 ? st_.ultimoAgresorNombre : std::string(), st_.miSaldo,
+                         i == 1 ? st_.apuestaAIgualar : 0, false, false});
+      }
+    }
+    if (vivos.size() > 8) vivos.resize(8);
+    bool caraACara = vivos.size() == 1;
+    for (const JugadaMano& m : st_.historialMano) {
+      if (vivos.empty() || (m.nombre != vivos[0].nombre && m.nombre != st_.nombreActual)) caraACara = false;
+    }
+
+    caraACara_ = caraACara;
+
+    for (std::size_t iv = 0; iv < vivos.size(); ++iv) {
+      const RivalEnMano& v = vivos[iv];
+      RivalLeido r;
+      r.saldo = v.saldo;
+      r.allIn = v.allIn;
+      r.falta = std::max(0, st_.apuestaAIgualar - v.apuestaRonda);
+      r.perfil = perfilDe(v.nombre);
+      std::vector<double> w(combos_.size(), 1.0);
+
+      if (sinHistoria) {
+        JugadaMano m;
+        m.tipo = iv == 0 && aPagar > 0 ? TipoAccion::RAISE : TipoAccion::CHECK;
+        m.cantidad = aPagar;
+        m.boteAntes = std::max(1, st_.boteTotal - aPagar);
+        m.apuestaTotal = st_.apuestaAIgualar;
+        r.haActuado = true;
+        if (mesa_.size() >= 3) {
+          leerPostflop(w, m, r, static_cast<int>(mesa_.size()));
+        } else if (m.tipo == TipoAccion::RAISE && st_.apuestaAIgualar > BB_) {
+          m.subidasAntes = std::max(0, st_.raisesRivalesEstaMano - 1);
+          leerPreflop(w, m, r, caraACara);
+        }
+      } else {
+        for (const JugadaMano& m : st_.historialMano) {
+          if (m.nombre != v.nombre) continue;
+          r.haActuado = true;
+          if (!rg_.leeLaMano) continue;
+          if (m.ronda == Rondas::PREFLOP) leerPreflop(w, m, r, caraACara);
+          else leerPostflop(w, m, r, m.ronda == Rondas::FLOP ? 3 : (m.ronda == Rondas::TURN ? 4 : 5));
+        }
+        // FACIL no lee la mano: solo se asusta un poco de quien apostó el último.
+        if (!rg_.leeLaMano && mesa_.size() >= 3) {
+          const std::vector<float>& q = fuerzaEn(static_cast<int>(mesa_.size()));
+          const double g = v.nombre == st_.ultimoAgresorNombre ? (caraACara ? 0.15 : 0.55) : 0.20;
+          for (std::size_t i = 0; i < w.size(); ++i) w[i] *= std::pow(std::max(0.02, static_cast<double>(q[i])), g);
+        } else if (!rg_.leeLaMano && v.nombre == st_.ultimoAgresorNombre) {
+          for (std::size_t i = 0; i < w.size(); ++i) w[i] *= 0.1 + combos_[i].ph;
+        }
+      }
+
+      r.acumulado.resize(w.size());
+      for (std::size_t i = 0; i < w.size(); ++i) {
+        r.suma += w[i];
+        r.acumulado[i] = r.suma;
+      }
+      l.rivales.push_back(std::move(r));
+    }
+  }
+
+  void simular(Lectura& l) {
+    const int nMesa = static_cast<int>(mesa_.size());
+    const std::vector<float>* q = nMesa >= 3 ? &fuerzaEn(nMesa) : nullptr;
+    const int nr = static_cast<int>(l.rivales.size());
+    l.muestras.reserve(static_cast<std::size_t>(rg_.simulaciones));
+    double total = 0.0;
+    int siete[7];
+    for (int i = 0; i < nMesa; ++i) siete[i] = mesa_[static_cast<std::size_t>(i)];
+    for (int s = 0; s < rg_.simulaciones; ++s) {
+      std::uint64_t ocupadas = usadas_;
+      int manos[8][2];
+      Muestra m{};
+      bool vale = true;
+      for (int r = 0; r < nr && vale; ++r) {
+        const RivalLeido& rv = l.rivales[static_cast<std::size_t>(r)];
+        vale = false;
+        for (int intento = 0; intento < 24; ++intento) {
+          const double x = unif() * rv.suma;
+          std::size_t idx = static_cast<std::size_t>(
+              std::lower_bound(rv.acumulado.begin(), rv.acumulado.end(), x) - rv.acumulado.begin());
+          if (idx >= combos_.size()) idx = combos_.size() - 1;
+          const Combo& c = combos_[idx];
+          if (ocupadas & ((1ULL << c.a) | (1ULL << c.b))) continue;
+          manos[r][0] = c.a;
+          manos[r][1] = c.b;
+          ocupadas |= (1ULL << c.a) | (1ULL << c.b);
+          m.fuerza[r] = q ? (*q)[idx] : c.ph;
+          vale = true;
+          break;
+        }
+      }
+      if (!vale) continue;
+      for (int i = nMesa; i < 5; ++i) {
+        int c;
+        do { c = static_cast<int>(generador()() % 52); } while (ocupadas & (1ULL << c));
+        ocupadas |= 1ULL << c;
+        siete[i] = c;
+      }
+      siete[5] = mias_[0];
+      siete[6] = mias_[1];
+      const long long mio = DecisionEngine::puntuarRapido(siete, 7);
+      int empates = 0;
+      bool pierdo = false;
+      for (int r = 0; r < nr; ++r) {
+        siete[5] = manos[r][0];
+        siete[6] = manos[r][1];
+        const long long suyo = DecisionEngine::puntuarRapido(siete, 7);
+        m.gano[r] = suyo < mio ? 1.0f : (suyo == mio ? 0.5f : 0.0f);
+        if (suyo > mio) pierdo = true;
+        else if (suyo == mio) ++empates;
+      }
+      m.parte = pierdo ? 0.0f : 1.0f / static_cast<float>(1 + empates);
+      total += m.parte;
+      l.muestras.push_back(m);
+    }
+    if (!l.muestras.empty()) l.equity = total / static_cast<double>(l.muestras.size());
+  }
+};
 
 }  // namespace
 
@@ -427,42 +693,91 @@ Accion igualar(int aPagar, int saldo) {
   return accion(TipoAccion::CALL, aPagar);
 }
 
-/// Sube "hasta" @p objetivoTotal fichas puestas en esta ronda (o lo más cerca
-/// que permitan las reglas). Respeta No-Limit con o sin mínimo, Pot-Limit y
-/// Fixed-Limit a través de calcularLimitesRaise(). Si no cabe ninguna subida,
-/// iguala.
-Accion subirA(const GameState& st, int saldo, int aPagar, int objetivoTotal) {
+/// Sube @p extra fichas por encima de igualar, o lo más cerca que dejen las reglas
+/// (No-Limit con o sin mínimo, Pot-Limit, Fixed-Limit). Si no cabe, iguala.
+Accion subirExtra(const GameState& st, int saldo, int aPagar, int extra) {
   auto [minExtra, maxExtra] = calcularLimitesRaise(st, aPagar, saldo);
   if (maxExtra <= 0) return igualar(aPagar, saldo);
-  int extra = objetivoTotal - st.apuestaAIgualar;
   extra = std::clamp(extra, minExtra, maxExtra);
-  // ¿Se queda sin fichas? Entonces es all-in, y solo es legal si el tope de la
-  // subida (Pot-Limit) permite llegar hasta ahí -- calcularLimitesRaise() ya lo
-  // ha acotado, así que aPagar + extra >= saldo solo ocurre si cabe.
   if (aPagar + extra >= saldo) return accion(TipoAccion::ALL_IN, saldo);
   return accion(TipoAccion::RAISE, aPagar + extra);
 }
 
-/// Sube una fracción del bote (bote tras igualar = boteTotal + aPagar).
-Accion subirFraccion(const GameState& st, int saldo, int aPagar, double fraccion,
-                     double minimoSensato = 0.25, double equity = 1.0) {
-  double baseBote = static_cast<double>(st.boteTotal + aPagar);
-  int extraDeseado = static_cast<int>(std::lround(fraccion * baseBote));
-  // Una subida de 1 ficha no es una jugada: aunque las reglas la permitan, el
-  // bot no la hace (sí sabe responder a las de los demás).
-  int extraMinimo = std::max(1, static_cast<int>(std::lround(minimoSensato * baseBote)));
-  extraDeseado = std::max(extraDeseado, extraMinimo);
-  // Sin una mano muy fuerte no se apuesta (ni se sube) más del 60% del saldo: se deja
-  // margen en vez de comprometer la pila -- así una mano media no acaba en all-in.
-  if (equity < 0.85 && aPagar + extraDeseado >= static_cast<int>(0.6 * saldo)) {
-    extraDeseado = std::max(extraMinimo, static_cast<int>(0.4 * saldo) - aPagar);
+Accion subirA(const GameState& st, int saldo, int aPagar, int objetivoTotal) {
+  return subirExtra(st, saldo, aPagar, objetivoTotal - st.apuestaAIgualar);
+}
+
+/// Igualar da menos reparo que apostar: si diera el mismo, bastaría con apostar
+/// fuerte para echar a cualquiera.
+constexpr double kMiedoAlIgualar = 0.2;
+
+/// Lo que se espera ganar o perder con cada jugada, en fichas (retirarse = 0).
+struct Mesa {
+  const GameState& st;
+  const Lectura& l;
+  const Lector& lector;
+  int saldo;
+  int aPagar;
+  double bote;      ///< Lo que puedo ganar del bote actual con mi pila.
+  double posicion;  ///< Parte de mi equity que acabo cobrando (peor hablando antes).
+
+  double miedo;     ///< Rasgos::riesgo.
+
+  /// Nadie quiere caer en la primera mano por una ventaja mínima. Es PROPORCIONAL a
+  /// propósito: exigir una equity fija al llegar a media pila hacía que, con 25 ciegas,
+  /// bastara apostar para llevarse el bote (ver docs/plan-bots-2.md).
+  double riesgo(double pongo) const { return miedo * pongo * (pongo / std::max(1, saldo)); }
+
+  double alIgualar() const {
+    const double c = std::min(aPagar, saldo);
+    const double e = std::min(1.0, l.equity * posicion);
+    return e * bote - (1.0 - e) * c - kMiedoAlIgualar * riesgo(c);
   }
-  int objetivo = st.apuestaAIgualar + extraDeseado;
-  // Compromiso: si la apuesta se lleva casi todo el saldo (más de ~80%) se va all-in
-  // -- con el 60% de antes, dos apuestas normales en el mismo bote acababan en
-  // un all-in y eliminaban a alguien en la primera mano (reportado 2026-09-20).
-  if (aPagar + extraDeseado >= static_cast<int>(0.8 * saldo)) objetivo = st.apuestaAIgualar + saldo;
-  return subirA(st, saldo, aPagar, objetivo);
+
+  /// @param paga Probabilidad de que un rival siga: paga(rival, su percentil, lo que le cuesta).
+  /// @param eqPagado Equity contra quien sigue (para distinguir valor de farol).
+  template <class F>
+  double alSubir(int extra, F paga, double& eqPagado) const {
+    const double pongo = std::min(saldo, aPagar + extra);
+    const std::size_t nr = l.rivales.size();
+    double coste[8];
+    for (std::size_t r = 0; r < nr; ++r) {
+      const RivalLeido& rv = l.rivales[r];
+      coste[r] = std::min(rv.saldo, rv.falta + pongo - std::min(aPagar, saldo));
+    }
+    double ev = 0.0, ganan = 0.0, pierden = 0.0;
+    for (const Muestra& m : l.muestras) {
+      double nadie = 1.0, venzo = 1.0, siguen = 0.0, aportan = 0.0;
+      for (std::size_t r = 0; r < nr; ++r) {
+        const RivalLeido& rv = l.rivales[r];
+        const double p = rv.allIn ? 1.0 : paga(rv, static_cast<double>(m.fuerza[r]), coste[r]);
+        nadie *= 1.0 - p;
+        venzo *= 1.0 - p + p * m.gano[r];
+        siguen += p;
+        aportan += p * coste[r];
+      }
+      const double gano = std::max(0.0, venzo - nadie);
+      const double pierdo = std::max(0.0, 1.0 - nadie - gano);
+      // Si nadie más pudiera cubrir la subida, lo que sobra vuelve: solo se arriesga lo cubierto.
+      const double extraCubierto = siguen > 1e-9 ? std::min(pongo, std::min(aPagar, saldo) + aportan / std::max(siguen, 1e-9)) : 0.0;
+      ev += nadie * bote + gano * (bote + aportan / std::max(1.0 - nadie, 1e-6)) - pierdo * extraCubierto - (gano + pierdo) * riesgo(extraCubierto);
+      ganan += gano;
+      pierden += pierdo;
+    }
+    const double n = static_cast<double>(std::max<std::size_t>(1, l.muestras.size()));
+    eqPagado = ganan + pierden > 1e-9 ? ganan / (ganan + pierden) : 1.0;
+    return ev / n;
+  }
+};
+
+/// Del bote, lo que mi pila alcanza a ganar: lo que un rival ha puesto de más
+/// frente a lo que yo puedo cubrir se le devuelve.
+double boteAlcanzable(const GameState& st, int saldo) {
+  double bote = std::max(1, st.boteTotal);
+  const int tope = st.miApuestaEnRonda + saldo;
+  if (st.rivales.empty()) return std::max(1.0, bote - std::max(0, st.apuestaAIgualar - tope));
+  for (const RivalEnMano& r : st.rivales) bote -= std::max(0, r.apuestaRonda - tope);
+  return std::max(1.0, bote);
 }
 
 }  // namespace
@@ -473,124 +788,119 @@ Accion subirFraccion(const GameState& st, int saldo, int aPagar, double fraccion
 
 namespace {
 
+/// Fracción de manos con las que se paga un all-in de @p ciegas.
+double anchoPagaAllIn(double ciegas) { return std::clamp(1.1 / std::pow(std::max(ciegas, 1.0), 0.75), 0.05, 0.7); }
+
 Accion decidirPreflop(const GameState& st, double ph, int saldo, const ContextoBot& ctx,
-                      const Rasgos& rg) {
+                      const Rasgos& rg, const Caracter& car, const Lector& lector, const Lectura& l) {
   const int BB = std::max(1, st.ciegaGrande);
   const int aPagar = std::max(0, st.apuestaAIgualar - st.miApuestaEnRonda);
-  const int N = std::max(2, st.numJugadoresActivos);
-  const double pers = factorPersonalidad(ctx.nivel);
-  const double stackBB = static_cast<double>(saldo + st.miApuestaEnRonda) / BB;
+  const int N = 1 + static_cast<int>(l.rivales.size());
+  const int pila = saldo + st.miApuestaEnRonda;
+  const double pilaBB = static_cast<double>(pila) / BB;
+  const double ruido = rg.ruido * 0.8;
+  auto dentro = [&](double ancho) { return ph + ruido * 0.5 * gauss() >= 1.0 - ancho; };
 
-  // Posición: 1 = actúo la última (botón), 0 = la primera. Cara a cara, quien
-  // abre preflop es el botón: la mejor posición postflop.
-  double pos = N <= 2 ? (aPagar > 0 && st.miApuestaEnRonda < BB ? 0.9 : 0.4)
-                      : 1.0 - static_cast<double>(st.jugadoresPendientes) / (N - 1);
-  pos = std::clamp(pos, 0.0, 1.0);
+  // Quién habla después que yo en las calles siguientes: eso es la posición de
+  // verdad. Las ciegas hablan las últimas ahora y las primeras después.
+  int detras = 0, porHablar = 0;
+  if (st.rivales.empty()) {
+    detras = st.jugadoresPendientes;
+    porHablar = st.jugadoresPendientes;
+  } else {
+    for (std::size_t i = 0; i < l.rivales.size(); ++i) {
+      if (st.rivales[i].despuesDeMi && !st.rivales[i].allIn) ++detras;
+      if (!l.rivales[i].haActuado && !l.rivales[i].allIn) ++porHablar;
+    }
+  }
+  const bool enPosicion = detras == 0;
+
+  Mesa mesa{st, l, lector, saldo, aPagar, boteAlcanzable(st, saldo), 1.0, rg.riesgo};
+  auto pagaAllIn = [&](const RivalLeido& r, double q, double coste) {
+    double ancho = anchoPagaAllIn((coste + (st.apuestaAIgualar - r.falta)) / BB);
+    if (r.haActuado) ancho = std::max(ancho, 0.45 * r.anchoPre);
+    if (r.perfil) {
+      ancho = frecuencia(ancho, r.perfil->prePaga + r.perfil->preResube, r.perfil->preAnteSubida, rg.paciencia * 2.0);
+    }
+    return sigmoide((q - (1.0 - ancho)) / 0.04);
+  };
+  /// ¿Compensa meterlo todo? Solo con poca pila, o si ya casi está dentro.
+  auto empujar = [&](double alternativa) {
+    double eq = 0.0;
+    const double ev = mesa.alSubir(saldo, pagaAllIn, eq);
+    return ev > alternativa + (0.03 + ruido * 0.5 * gauss()) * mesa.bote;
+  };
 
   const bool sinSubida = st.raisesRivalesEstaMano == 0 && st.apuestaAIgualar <= BB;
-
-  // Con pocas ciegas el único movimiento es empujar o retirarse.
-  const bool pilaCorta = stackBB <= 10.0;
-
   if (sinSubida) {
-    double base = N == 2 ? 0.75 : (N == 3 ? 0.38 : (N <= 5 ? 0.27 : 0.19));
-    double apertura = std::clamp(base * (0.75 + 0.5 * pos) * rg.aperturaMult * pers, 0.02, 0.97);
-    int limpers = std::max(0, static_cast<int>(std::lround(static_cast<double>(st.boteTotal) / BB - 1.5)));
+    const int limpers = std::max(0, static_cast<int>(std::lround(static_cast<double>(st.boteTotal) / BB - 1.5)));
+    // Manos con las que se abre, según cuántos quedan por hablar.
+    double ancho;
+    const bool ciegaPequena = st.miApuestaEnRonda > 0 && aPagar > 0;
+    if (N == 2) ancho = ciegaPequena ? 0.62 : 0.30;
+    else if (aPagar == 0) ancho = 0.16;
+    else if (ciegaPequena) ancho = 0.26;
+    else ancho = porHablar <= 2 ? 0.46 : (porHablar == 3 ? 0.31 : (porHablar == 4 ? 0.23 : 0.18));
+    if (limpers > 0 && N > 2) ancho *= 0.70;
+    ancho = std::clamp(ancho * rg.apertura * car.apertura, 0.02, 0.95);
 
-    if (aPagar == 0) {
-      // Ciega grande con opción: sube sobre los iguales solo con buena mano.
-      double frecuencia = std::clamp(apertura * 0.45, 0.03, 0.6);
-      if (superaUmbral(ph, 1.0 - frecuencia, rg.temp * 2.0)) {
-        double bb = 3.0 + limpers;
-        return subirA(st, saldo, aPagar, static_cast<int>(bb * BB));
-      }
-      return accion(TipoAccion::CHECK);
+    if (pilaBB <= 9.0 && aPagar > 0) {
+      if (empujar(0.0)) return accion(TipoAccion::ALL_IN, saldo);
+      return N == 2 && ph > 0.15 ? igualar(aPagar, saldo) : accion(TipoAccion::FOLD);
     }
-
-    if (pilaCorta && ph >= 1.0 - apertura * 0.9) return accion(TipoAccion::ALL_IN, saldo);
-
-    if (superaUmbral(ph, 1.0 - apertura, rg.temp * 2.0)) {
-      // Con pilas cortas (menos de ~40 ciegas) una apertura de 3 ciegas ya es una
-      // parte grande de la pila: se abre a 2-2.5 y se suma una ciega por cada igual.
-      double bb = (stackBB < 40.0 ? 2.2 : 2.5) + limpers + (unif() < 0.35 ? 0.5 : 0.0);
-      if (!rg.ocultaValor) bb = (stackBB < 40.0 ? 2.5 : 3.0) + limpers;  // FACIL: siempre igual
-      return subirA(st, saldo, aPagar, static_cast<int>(bb * BB));
+    if (dentro(ancho) && !(ph > 0.96 && unif() < car.lento * 0.5)) {
+      // 2.2-2.5 ciegas; los que solo igualaron suben un poco el precio, con tope: con
+      // 25 ciegas, sumar una entera por cada uno era abrir con un quinto de la pila.
+      double bb = (pilaBB < 40.0 ? 2.2 : 2.5) + (rg.variaTamano ? 0.3 * unif() : 0.3);
+      bb = std::min(bb * std::clamp(car.tamano, 0.9, 1.1) + 0.6 * limpers, pilaBB < 40.0 ? 3.8 : 5.0);
+      return subirA(st, saldo, aPagar, static_cast<int>(std::lround(bb * BB)));
     }
-    // Iguala (limp) manos jugables; el resto se retira. Completar la ciega
-    // pequeña cara a cara es casi gratis, así que solo se tiran las peores.
-    double rangoLimp = rg.limp * (N == 2 ? 1.6 : 1.0);
-    double suelo = (N == 2 && aPagar <= BB) ? 0.12 : 1.0 - apertura - rangoLimp;
-    if (ph >= suelo) return igualar(aPagar, saldo);
+    if (aPagar == 0) return accion(TipoAccion::CHECK);
+    // Igualar sin subir: completar la ciega pequeña sale barato; entrar detrás de
+    // otros que igualaron, también. Abrir igualando es cosa de FACIL y del pagador.
+    double iguala = rg.limp * car.limp + (limpers > 0 ? 0.12 : 0.0);
+    if (ciegaPequena) iguala += N == 2 ? 0.28 : 0.22;
+    if (ph >= 1.0 - ancho - iguala) return igualar(aPagar, saldo);
     return accion(TipoAccion::FOLD);
   }
+
+  if (aPagar == 0) return accion(TipoAccion::CHECK);
 
   // ── Ante una subida ────────────────────────────────────────────────────
-  // Sin nada que igualar (ya puse lo que toca) no hay decisión que tomar.
-  if (aPagar == 0) return accion(TipoAccion::CHECK);
-  const double r = static_cast<double>(st.apuestaAIgualar) / BB;  // subida en ciegas
-  const double rho0 = N == 2 ? 0.66 : 0.36;                        // rango de quien sube
-  double rho = std::clamp(rho0 / std::pow(std::max(r, 1.2) / 2.5, 0.85), 0.04, 0.92);
-  if (st.raisesRivalesEstaMano >= 2) rho *= std::pow(0.6, st.raisesRivalesEstaMano - 1);
-  rho = std::max(rho, 0.03);
+  const bool ultimaDecision = aPagar >= saldo ||
+      std::all_of(l.rivales.begin(), l.rivales.end(), [](const RivalLeido& r) { return r.allIn; });
+  mesa.posicion = ultimaDecision ? 1.0 : (enPosicion ? 0.97 : 0.91);
+  double evIgualar = mesa.alIgualar();
+  // Cada uno que falta por hablar puede volver a subir.
+  evIgualar -= (rg.margen + car.margen + 0.008 * porHablar + ruido * gauss()) * (mesa.bote + aPagar);
 
-  const double potPrevio = static_cast<double>(std::max(1, st.boteTotal - aPagar));
-  const double precio = static_cast<double>(aPagar) / (potPrevio + 2.0 * aPagar);  // equity mínima aprox.
-  double fraccionCall = rho * rg.kCall * std::clamp(0.33 / std::max(precio, 0.05), 0.55, 1.8);
-
-  // Defensa mínima: ante una subida barata no se abandona todo el rango.
-  if (aPagar <= 0.25 * saldo) {
-    double mdf = potPrevio / (potPrevio + aPagar);
-    fraccionCall = std::max(fraccionCall, mdf * rg.blandura * 0.75);
+  // El que subió, con cuántas manos lo hace.
+  double anchoRival = 0.35;
+  for (std::size_t i = 0; i < l.rivales.size(); ++i) {
+    if (st.rivales.empty() ? i == 0 : st.rivales[i].nombre == st.ultimoAgresorNombre) anchoRival = l.rivales[i].anchoPre;
   }
-  fraccionCall = std::clamp(fraccionCall, 0.03, 0.97);
 
-  // Perfil del que sube (EXPERTO): a un loco se le paga más ancho, a un roca
-  // menos.
-  if (rg.usaPerfiles && ctx.perfiles && !st.ultimoAgresorNombre.empty()) {
-    auto it = ctx.perfiles->find(st.ultimoAgresorNombre);
-    if (it != ctx.perfiles->end() && it->second.esConfiable()) {
-      const PerfilJugador& p = it->second;
-      if (p.agresividad() > 0.6f && p.VPIP() > 0.5f) fraccionCall = std::min(0.97, fraccionCall * 1.5);
-      else if (p.VPIP() < 0.25f) fraccionCall *= 0.75;
+  if (aPagar < saldo && pilaBB <= 12.0) {
+    if (empujar(std::max(0.0, evIgualar))) return accion(TipoAccion::ALL_IN, saldo);
+  } else if (aPagar < saldo && ctx.numRaisesMiosEnRonda < 2) {
+    const bool yaResubida = st.raisesRivalesEstaMano >= 2;
+    double ancho = std::clamp(anchoRival * rg.k3bet * car.apertura, 0.015, 0.12);
+    if (yaResubida) ancho = std::clamp(anchoRival * 0.35, 0.012, 0.08);
+    const bool valor = dentro(ancho) && !(unif() < car.lento * 0.6);
+    // De farol, con manos que casi se retirarían y contra uno solo.
+    const bool farol = !valor && !yaResubida && N == 2 && rg.faroles > 0.1 && ph > 0.45 && ph < 0.85 &&
+                       unif() < 0.16 * rg.faroles * car.faroles;
+    if (valor || farol) {
+      const double mult = yaResubida ? 2.1 : (enPosicion ? 2.3 : 2.5);
+      const int objetivo = static_cast<int>(std::lround(mult * st.apuestaAIgualar));
+      // Lo que se lleve más de un tercio de la pila ya es jugársela entera.
+      if (objetivo <= pila * 0.36) return subirA(st, saldo, aPagar, objetivo);
+      if (valor && (ph >= 0.985 || (ph >= 0.95 && empujar(std::max(0.0, evIgualar))))) {
+        return pilaBB <= 30.0 ? subirExtra(st, saldo, aPagar, saldo) : subirA(st, saldo, aPagar, objetivo);
+      }
     }
   }
-
-  // Sube (re-sube) por valor con la parte alta de su rango de continuación.
-  double kSube = rg.k3bet * pers;
-  double umbralSube = 1.0 - std::clamp(rho * kSube, 0.02, 0.15);
-  bool puedeSubir = st.raisesRivalesEstaMano <= 2 && ctx.numRaisesMiosEnRonda < 1;
-  if (st.raisesRivalesEstaMano >= 2) umbralSube = std::max(umbralSube, 0.985);
-
-  if (pilaCorta) {
-    if (ph >= 1.0 - std::clamp(fraccionCall * 0.9, 0.05, 0.9)) return accion(TipoAccion::ALL_IN, saldo);
-    return accion(TipoAccion::FOLD);
-  }
-
-  if (puedeSubir && superaUmbral(ph, umbralSube, rg.temp * 2.0)) {
-    double mult = st.raisesRivalesEstaMano >= 2 ? 2.0 : (pos > 0.6 ? 2.4 : 2.7);
-    int objetivo = static_cast<int>(mult * st.apuestaAIgualar);
-    // Una re-subida que se lleva más de un tercio de la pila ya es casi ir all-in:
-    // con pilas cortas eso eliminaba a un bot en la primera mano. Solo con las
-    // mejores manos (AA/KK y poco más) se llega a eso; con el resto, se iguala.
-    const int pilaTotal = saldo + st.miApuestaEnRonda;
-    if (objetivo > pilaTotal / 3 && ph < 0.985) {
-      if (superaUmbral(ph, 1.0 - fraccionCall, rg.temp * 2.0)) return igualar(aPagar, saldo);
-      return accion(TipoAccion::FOLD);
-    }
-    return subirA(st, saldo, aPagar, objetivo);
-  }
-
-  // Re-subida de farol con manos justo por debajo del rango de valor.
-  if (puedeSubir && N == 2 && st.raisesRivalesEstaMano == 1 && rg.faroles > 0.05 && r <= 4.0 &&
-      ph >= 1.0 - fraccionCall && ph < umbralSube) {
-    double prob = rg.faroles * 0.35 * pers;
-    if (unif() < prob) {
-      return subirA(st, saldo, aPagar, static_cast<int>((pos > 0.6 ? 3.0 : 3.5) * st.apuestaAIgualar));
-    }
-  }
-
-  if (superaUmbral(ph, 1.0 - fraccionCall, rg.temp * 2.0)) return igualar(aPagar, saldo);
-  return accion(TipoAccion::FOLD);
+  return evIgualar > 0.0 ? igualar(aPagar, saldo) : accion(TipoAccion::FOLD);
 }
 
 }  // namespace
@@ -601,191 +911,104 @@ Accion decidirPreflop(const GameState& st, double ph, int saldo, const ContextoB
 
 namespace {
 
-/// Sesgo del rango del rival hacia manos fuertes: crece con el tamaño de su
-/// apuesta relativo al bote. 0 = manos al azar; ~2 = apuesta del tamaño del
-/// bote; >2.5 = sobreapuesta.
-double calcularGamma(const GameState& st, double fraccionApuesta, const ContextoBot& ctx,
-                     const Rasgos& rg) {
-  if (!rg.leeApuesta) return rg.gammaFijo;
-  double g;
-  if (fraccionApuesta <= 0.0) {
-    // Nadie ha apostado: su rango es más débil que el medio (pasó).
-    g = st.accionAnteriorFueCheck ? 0.2 : 0.35;
-  } else if (st.reglas.tipoLimite == TipoLimite::LIMITE_FIJO) {
-    // Fixed-Limit: todas las apuestas miden lo mismo, así que su tamaño no dice
-    // nada de la mano (el bote sí crece con cada calle, y una apuesta fija
-    // parece "grande" en el flop y "pequeña" en el río). Solo cuenta que apostó.
-    g = 0.9;
-    if (st.raisesRivalesEstaMano > 1) g += std::min(0.8, 0.3 * (st.raisesRivalesEstaMano - 1));
-  } else {
-    g = 0.4 + 1.6 * std::pow(std::min(fraccionApuesta, 1.0), 0.8);
-    if (fraccionApuesta > 1.0) g += 0.25 * (std::min(fraccionApuesta, 3.0) - 1.0);
-    // Varias subidas seguidas: aún más fuerte.
-    if (st.raisesRivalesEstaMano > 1) g += std::min(1.0, 0.35 * (st.raisesRivalesEstaMano - 1));
-  }
-  if (rg.usaPerfiles && ctx.perfiles && !st.ultimoAgresorNombre.empty() && fraccionApuesta > 0) {
-    auto it = ctx.perfiles->find(st.ultimoAgresorNombre);
-    if (it != ctx.perfiles->end() && it->second.esConfiable()) {
-      const PerfilJugador& p = it->second;
-      if (p.agresividad() > 0.6f && p.VPIP() > 0.5f) g *= 0.7;        // apuesta con casi todo
-      else if (p.VPIP() < 0.25f && p.agresividad() < 0.45f) g *= 1.2; // roca: cuando apuesta, va en serio
-      if (p.apuestasTotal >= 6 && fraccionApuesta <= 0.45 &&
-          static_cast<double>(p.apuestasPequenas) / p.apuestasTotal > 0.5) {
-        g *= 0.65;  // acostumbra a apostar poco con cualquier cosa
-      }
-    }
-  }
-  return std::clamp(g, 0.0, 3.2);
-}
-
-double fraccionApuestaValor(double equity, Rondas ronda, const Rasgos& rg) {
-  if (!rg.ocultaValor) return equity >= 0.8 ? 0.8 : 0.5;  // FACIL: se le nota
-  double f;
-  if (equity >= 0.86) f = 0.75;
-  else if (equity >= 0.72) f = 0.62;
-  else f = 0.45;
-  if (ronda == Rondas::RIVER && equity >= 0.8) f += 0.1;
-  f += (unif() - 0.5) * (rg.usaPerfiles ? 0.3 : 0.2);
-  if (rg.usaPerfiles && ronda == Rondas::RIVER && equity >= 0.9 && unif() < 0.10) f = 1.2;  // sobreapuesta
-  return std::clamp(f, 0.25, 1.3);
-}
-
-Accion decidirPostflop(const GameState& st, const std::array<int, 2>& mias,
-                       const std::vector<int>& mesa, int saldo, const ContextoBot& ctx,
-                       const Rasgos& rg) {
+Accion decidirPostflop(const GameState& st, int saldo, const ContextoBot& ctx, const Rasgos& rg,
+                       const Caracter& car, const Lector& lector, const Lectura& l) {
   const int aPagar = std::max(0, st.apuestaAIgualar - st.miApuestaEnRonda);
-  const int N = std::max(2, st.numJugadoresActivos);
-  const int rivales = N - 1;
-  const double pers = factorPersonalidad(ctx.nivel);
-  const bool enPosicion = st.jugadoresPendientes == 0;
   const bool rio = st.rondaActual == Rondas::RIVER;
-
-  const double potPrevio = static_cast<double>(std::max(1, st.boteTotal - aPagar));
-  const double b = static_cast<double>(aPagar) / potPrevio;  // apuesta rival / bote
-  const double gamma = calcularGamma(st, b, ctx, rg);
-
-  Evaluacion ev = evaluarContraRango(mias, mesa, rivales, gamma, rg.simulaciones);
-  const double E = ev.equity;
-
-  // Proyecto: la equity supera con mucho lo que ya vale la mano hoy.
-  const bool proyecto = !rio && E - ev.fuerzaAhora >= 0.08 && ev.fuerzaAhora < 0.75;
-
-  // Perfil del rival (EXPERTO): cuánto se retira ante presión.
-  double presion = 1.0;    // >1 = se retira mucho (farolear rinde)
-  double valorFino = 0.0;  // umbral de valor más bajo contra estaciones de pago
-  if (rg.usaPerfiles && ctx.perfiles && !st.ultimoAgresorNombre.empty()) {
-    auto it = ctx.perfiles->find(st.ultimoAgresorNombre);
-    if (it != ctx.perfiles->end() && it->second.esConfiable() && it->second.vecesRaised >= 4) {
-      float ftr = it->second.foldToRaise();
-      if (ftr > 0.6f) presion = 1.5;
-      else if (ftr < 0.3f) { presion = 0.3; valorFino = 0.03; }
+  int detras = 0, pueden = 0;
+  double rivalMax = 0.0;
+  for (std::size_t i = 0; i < l.rivales.size(); ++i) {
+    if (!st.rivales.empty() && st.rivales[i].despuesDeMi && !st.rivales[i].allIn) ++detras;
+    if (!l.rivales[i].allIn) {
+      ++pueden;
+      rivalMax = std::max(rivalMax, l.rivales[i].saldo);
     }
   }
+  const bool enPosicion = st.rivales.empty() ? st.jugadoresPendientes == 0 : detras == 0;
+  const bool ultima = rio || aPagar >= saldo || pueden == 0;
 
-  // ── Nadie ha apostado: apostar o pasar ─────────────────────────────────
+  Mesa mesa{st, l, lector, saldo, aPagar, boteAlcanzable(st, saldo), 1.0, rg.riesgo};
+  if (!ultima) mesa.posicion = enPosicion ? 0.97 : 0.90;
+  const double boteTras = mesa.bote + aPagar;
+  const double E = l.equity;
+  const double sigma = rg.ruido * boteTras;
+
+  // Sin subir: pasar, o igualar frente a retirarse.
+  double evQuieto;
+  Accion quieto = igualar(aPagar, saldo);
   if (aPagar == 0) {
-    double umbral = rg.umbralValor - valorFino - (enPosicion ? 0.02 : 0.0) - (pers - 1.0) * 0.06;
-    if (rio) umbral += 0.05;
-    if (rivales >= 2) umbral += 0.04;
-
-    bool valor = superaUmbral(E, umbral, rg.temp);
-    // Retrasar la mano muy fuerte (solo EXPERTO, en el flop, a veces).
-    if (valor && rg.usaPerfiles && E >= 0.93 && st.rondaActual == Rondas::FLOP && rivales == 1 &&
-        unif() < 0.18) {
-      valor = false;
-    }
-    if (valor && unif() < (rg.ocultaValor ? 0.88 : 0.93)) {
-      double f = fraccionApuestaValor(E, st.rondaActual, rg);
-      // Control del bote: con una mano que no es muy fuerte no se hace una apuesta que
-      // se lleve media pila -- sería la primera de dos que acaban en all-in (con pilas
-      // de ~25 ciegas eliminaba a alguien en la primera mano).
-      if (f * st.boteTotal >= 0.5 * saldo && E < 0.78) f = std::min(f, 0.33);
-      return subirFraccion(st, saldo, 0, f, 0.25, E);
-    }
-
-    // Apuesta de continuación: quien subió antes del flop sigue apostando.
-    double pApuesta = 0.0;
-    if (ctx.fuiAgresorPreflop && st.rondaActual == Rondas::FLOP && rivales == 1 &&
-        ctx.numRaisesMiosEnRonda == 0) {
-      pApuesta = rg.cbet * (E > 0.3 ? 1.0 : 0.6);
-    }
-    // Farol y semifarol.
-    double pFarol = rg.faroles * pers;
-    if (proyecto) pFarol *= 2.2;
-    if (enPosicion || st.accionAnteriorFueCheck) pFarol *= 1.4;
-    if (rivales >= 2) pFarol *= 0.3;
-    if (rio) pFarol = ev.fuerzaAhora < 0.3 ? pFarol * 1.1 : 0.0;
-    if (E > 0.55) pFarol = 0.0;  // con mano de valor se apuesta por valor, no de farol
-    if (static_cast<double>(saldo) < 0.6 * st.boteTotal) pFarol *= 0.3;  // sin fichas no hay presión
-    pFarol *= presion;
-    pApuesta = std::max(pApuesta, pFarol);
-    if (unif() < std::clamp(pApuesta, 0.0, 0.9)) {
-      double f = 0.4;
-      if (rg.ocultaValor) {
-        if (rg.usaPerfiles) {
-          double u = unif();
-          f = u < 0.5 ? 0.5 : (u < 0.8 ? 0.66 : 0.85);
-        } else {
-          f = 0.55;
-        }
-      }
-      return subirFraccion(st, saldo, 0, f, 0.25, E);
-    }
-    return accion(TipoAccion::CHECK);
-  }
-
-  // ── Hay una apuesta que igualar ────────────────────────────────────────
-  const double potFinal = static_cast<double>(st.boteTotal + aPagar);
-  double requerida = static_cast<double>(aPagar) / potFinal;  // equity mínima para igualar
-  // Odds implícitas: con proyecto y fichas detrás se paga algo más.
-  if (proyecto && !rio && static_cast<double>(saldo) > 3.0 * aPagar) requerida *= 0.88;
-  double margen = rg.margenCall - (pers - 1.0) * 0.05;
-  // Jugarse media pila o toda la pila tiene su varianza: se exige más ventaja.
-  if (aPagar >= saldo) margen += 0.08;
-  else if (2 * aPagar >= saldo) margen += 0.04;
-
-  const bool puedeSubirMas = ctx.numRaisesMiosEnRonda < 2 && st.raisesRivalesEstaMano < 4;
-
-  // Subida por valor.
-  if (puedeSubirMas && aPagar < saldo) {
-    double umbral = rg.umbralSubida + 0.05 * std::max(0, st.raisesRivalesEstaMano - 1) - (pers - 1.0) * 0.05;
-    if (superaUmbral(E, umbral, rg.temp) && unif() < (rg.usaPerfiles ? 0.85 : 0.75)) {
-      return subirFraccion(st, saldo, aPagar, E >= 0.88 ? 0.75 : 0.55, 0.5, E);
-    }
-    // Subida de farol/semifarol: ante apuestas pequeñas (fáciles de mover) y
-    // con proyecto o aire; nunca con mano que ya paga.
-    if (rg.faroles > 0.05 && E < 0.5 && rivales == 1 &&
-        static_cast<double>(saldo) > 1.0 * (aPagar + st.boteTotal)) {
-      double p = rg.faroles * pers * (b <= 0.45 ? 1.6 : 0.5);
-      if (rg.subeSobrePequenas && b <= 0.45) p *= 1.5;
-      if (proyecto) p *= 1.6;
-      if (rio) p *= (ev.fuerzaAhora < 0.3 ? 0.6 : 0.0);
-      p *= presion;
-      if (unif() < std::clamp(p, 0.0, 0.5)) return subirFraccion(st, saldo, aPagar, 0.6, 0.5, E);
+    evQuieto = std::min(1.0, E * mesa.posicion) * mesa.bote;
+  } else {
+    evQuieto = mesa.alIgualar() - (rg.margen + car.margen) * boteTras;
+    if (evQuieto + sigma * gauss() <= 0.0) {
+      evQuieto = 0.0;
+      quieto = accion(TipoAccion::FOLD);
     }
   }
+  if (pueden == 0 || aPagar >= saldo) return quieto;
 
-  // Igualar o retirarse: la equity contra su rango frente al precio.
-  double x = E - requerida - margen;
-  // Jugarse media pila o toda la pila exige una mano de verdad, aunque el precio
-  // del bote salga a cuenta: sin esto los bots se eliminaban unos a otros con manos
-  // medias en la primera mano (con ~25 ciegas de pila, reportado 2026-09-20).
-  {
-    const bool facil = rg.margenCall < 0.0;  // FACIL paga de más a propósito, pero también se frena
-    const double minimoTodo = facil ? 0.55 : 0.66;
-    const double minimoMedia = facil ? 0.48 : 0.60;
-    if (aPagar >= saldo) x = std::min(x, E - minimoTodo);
-    else if (2 * aPagar >= saldo) x = std::min(x, E - minimoMedia);
+  // Demasiadas subidas propias en la misma calle: se deja de escalar.
+  auto [minExtra, maxExtra] = calcularLimitesRaise(st, aPagar, saldo);
+  if (maxExtra <= 0 || ctx.numRaisesMiosEnRonda >= 3) return quieto;
+
+  auto paga = [&](const RivalLeido& r, double q, double coste) {
+    const double t = lector.seRetira(coste / boteTras, r);
+    return sigmoide((q - t) / 0.07);
+  };
+
+  // Tamaños a comparar, en botes. FACIL solo conoce dos y se le nota cuál usa.
+  double fracciones[4];
+  int nf = 0;
+  if (!rg.variaTamano) {
+    fracciones[nf++] = E >= 0.75 ? 0.8 : 0.45;
+  } else {
+    fracciones[nf++] = aPagar > 0 ? 0.50 : 0.33;
+    fracciones[nf++] = aPagar > 0 ? 0.75 : 0.50;
+    fracciones[nf++] = aPagar > 0 ? 1.00 : 0.75;
+    if (rg.paciencia > 0.0 && rio) fracciones[nf++] = 1.25;
   }
-  // Contra apuestas pequeñas no se abandona todo el rango (defensa mínima).
-  if (x < 0 && aPagar < saldo && b <= 0.8 && st.raisesRivalesEstaMano < 3) {
-    double mdf = potPrevio / (potPrevio + aPagar);
-    double cerca = std::clamp(1.0 - (-x) / 0.25, 0.0, 1.0);
-    double pDefiende = std::clamp(mdf * rg.blandura * (0.3 + 0.7 * cerca) * 0.6, 0.0, 0.6);
-    if (unif() < pDefiende) return igualar(aPagar, saldo);
+  // Más de lo que puede poner el rival más hondo no sirve de nada.
+  const double tope = std::min<double>(maxExtra, std::max(1.0, rivalMax));
+  double mejorEv = -1e18, mejorPagado = 0.0;
+  int mejorExtra = 0;
+  for (int i = 0; i < nf; ++i) {
+    double f = fracciones[i] * car.tamano;
+    if (rg.variaTamano) f *= 1.0 + 0.10 * (2.0 * unif() - 1.0);
+    double extra = std::max({1.0, 0.25 * boteTras, f * boteTras});
+    // Si tras apostar no queda casi nada detrás, es que ya va todo.
+    if (aPagar + extra >= 0.75 * saldo) extra = saldo - aPagar;
+    const int x = static_cast<int>(std::lround(std::clamp(extra, static_cast<double>(minExtra), std::max<double>(minExtra, tope))));
+    double eqPagado = 0.0;
+    double ev = mesa.alSubir(x, paga, eqPagado);
+    // Tras apostar aún pueden subirme, y una mano regular lo pasa mal.
+    if (!rio) ev -= 0.05 * boteTras * (eqPagado < 0.75 ? 1.0 : 0.0);
+    if (aPagar > 0) ev -= rg.timidez * boteTras;
+    ev += 0.5 * sigma * gauss();
+    if (ev > mejorEv) {
+      mejorEv = ev;
+      mejorExtra = x;
+      mejorPagado = eqPagado;
+    }
   }
-  if (superaUmbral(x, 0.0, rg.temp)) return igualar(aPagar, saldo);
-  return accion(TipoAccion::FOLD);
+  // El reparo a jugarse la pila casi nunca deja volver a subir una apuesta. Con una mano
+  // muy fuerte se hace igual parte de las veces: si no, bastaría apostar sin miedo a nada.
+  if (aPagar > 0 && E >= 0.85 && mejorPagado >= 0.6 && unif() < 0.6 * (1.0 - car.lento)) {
+    return subirExtra(st, saldo, aPagar, mejorExtra);
+  }
+  if (mejorEv <= evQuieto) return quieto;
+
+  if (mejorPagado >= 0.5) {
+    if (!rio && E >= 0.85 && unif() < car.lento) return quieto;
+    return subirExtra(st, saldo, aPagar, mejorExtra);
+  }
+  // Farol: lo que gana depende de que se retiren. Con frecuencia medida, más si el
+  // rival se retira de más (la ventaja crece) y si llevo la iniciativa.
+  const double ventaja = (mejorEv - evQuieto) / boteTras;
+  double p = rg.faroles * car.faroles * (0.35 + 3.5 * ventaja);
+  if (ctx.fuiAgresorPreflop && st.rondaActual == Rondas::FLOP && aPagar == 0) p *= 1.8;
+  if (ctx.numRaisesMiosEnRonda > 0) p *= 0.3;
+  if (unif() < std::clamp(p, 0.0, 0.85)) return subirExtra(st, saldo, aPagar, mejorExtra);
+  return quieto;
 }
 
 }  // namespace
@@ -796,20 +1019,11 @@ Accion decidirPostflop(const GameState& st, const std::array<int, 2>& mias,
 
 namespace {
 
-Accion pensarInterno(const GameState& state, const std::vector<Carta>& cartasPropias,
-                     const ContextoBot& ctx, const Rasgos& rg) {
-  const int saldo = state.miSaldo;
-  if (state.rondaActual == Rondas::PREFLOP || state.cartasComunitarias.size() < 3) {
-    double ph = DecisionEngine::percentilPreflop(cartasPropias[0], cartasPropias[1]);
-    return decidirPreflop(state, ph, saldo, ctx, rg);
-  }
-
-  const std::array<int, 2> mias = {DecisionEngine::codificar(cartasPropias[0]),
-                                   DecisionEngine::codificar(cartasPropias[1])};
+std::vector<int> mesaCodificada(const GameState& state) {
   std::vector<int> mesa;
-  mesa.reserve(5);
+  if (state.cartasComunitarias.size() < 3) return mesa;
   for (const Carta& c : state.cartasComunitarias) mesa.push_back(DecisionEngine::codificar(c));
-  return decidirPostflop(state, mias, mesa, saldo, ctx, rg);
+  return mesa;
 }
 
 }  // namespace
@@ -819,37 +1033,20 @@ ContextoNumerico DecisionEngine::evaluarContexto(const GameState& state,
                                                  const ContextoBot& ctx) {
   ContextoNumerico out;
   if (cartasPropias.size() < 2) return out;
+  out.percentilPreflop = percentilPreflop(cartasPropias[0], cartasPropias[1]);
+  out.esPreflop = state.cartasComunitarias.size() < 3;
+
   const Rasgos rg = rasgosDe(ctx.dificultad);
-  const int aPagar = std::max(0, state.apuestaAIgualar - state.miApuestaEnRonda);
-
-  if (state.rondaActual == Rondas::PREFLOP || state.cartasComunitarias.size() < 3) {
-    out.esPreflop = true;
-    out.percentilPreflop = percentilPreflop(cartasPropias[0], cartasPropias[1]);
-    out.equity = out.fuerzaAhora = out.percentilPreflop;
-    return out;
-  }
-
-  out.esPreflop = false;
   const std::array<int, 2> mias = {codificar(cartasPropias[0]), codificar(cartasPropias[1])};
-  std::vector<int> mesa;
-  mesa.reserve(5);
-  for (const Carta& c : state.cartasComunitarias) mesa.push_back(codificar(c));
-
-  const int N = std::max(2, state.numJugadoresActivos);
-  const int rivales = N - 1;
-  const double potPrevio = static_cast<double>(std::max(1, state.boteTotal - aPagar));
-  const double b = static_cast<double>(aPagar) / potPrevio;
-  const double gamma = calcularGamma(state, b, ctx, rg);
-
-  Evaluacion ev = evaluarContraRango(mias, mesa, rivales, gamma, rg.simulaciones);
-  out.equity = ev.equity;
-  out.fuerzaAhora = ev.fuerzaAhora;
-  out.proyecto = state.rondaActual != Rondas::RIVER && ev.equity - ev.fuerzaAhora >= 0.08 &&
-                ev.fuerzaAhora < 0.75;
-  if (aPagar > 0) {
-    const double potFinal = static_cast<double>(state.boteTotal + aPagar);
-    out.equityRequerida = static_cast<double>(aPagar) / potFinal;
-  }
+  const std::vector<int> mesa = mesaCodificada(state);
+  Lector lector(state, mias, mesa, ctx, rg);
+  const Lectura l = lector.leer();
+  out.equity = l.equity;
+  out.fuerzaAhora = out.esPreflop ? out.percentilPreflop : l.fuerzaAhora;
+  out.proyecto = !out.esPreflop && state.rondaActual != Rondas::RIVER &&
+                 l.equity - l.fuerzaAhora >= 0.08 && l.fuerzaAhora < 0.75;
+  const int aPagar = std::min(state.miSaldo, std::max(0, state.apuestaAIgualar - state.miApuestaEnRonda));
+  if (aPagar > 0) out.equityRequerida = aPagar / (boteAlcanzable(state, state.miSaldo) + aPagar);
   return out;
 }
 
@@ -860,7 +1057,14 @@ Accion DecisionEngine::pensar(const GameState& state, const std::vector<Carta>& 
   if (cartasPropias.size() < 2 || saldo <= 0) return igualar(aPagar, saldo);
 
   const Rasgos rg = rasgosDe(ctx.dificultad);
-  Accion a = pensarInterno(state, cartasPropias, ctx, rg);
+  const Caracter car = caracterDe(ctx.nivel);
+  const std::array<int, 2> mias = {codificar(cartasPropias[0]), codificar(cartasPropias[1])};
+  const std::vector<int> mesa = mesaCodificada(state);
+  Lector lector(state, mias, mesa, ctx, rg);
+  const Lectura l = lector.leer();
+  Accion a = mesa.empty()
+                 ? decidirPreflop(state, percentilPreflop(cartasPropias[0], cartasPropias[1]), saldo, ctx, rg, car, lector, l)
+                 : decidirPostflop(state, saldo, ctx, rg, car, lector, l);
   // Red de seguridad: retirarse cuando pasar es gratis nunca es lo correcto.
   if (a.tipo == TipoAccion::FOLD && aPagar == 0) return accion(TipoAccion::CHECK);
   return a;

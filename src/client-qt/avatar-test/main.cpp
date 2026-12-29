@@ -20,6 +20,7 @@
 // obliga a mirarlo, y mirarlo en los dos extremos de tema. Poder sacar
 // las dos capturas de una orden hace que se revise de verdad, en vez de
 // dar por bueno que "compila".
+#include "../DibujosQml.hpp"
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -75,6 +76,7 @@ int main(int argc, char* argv[]) {
   }
 
   QQmlApplicationEngine engine;
+  DibujosQml::registrar(engine);
   engine.setInitialProperties(
       {{"soloCosmeticos", soloCosmeticos}, {"soloReversos", soloReversos},
        {"soloTapetes", soloTapetes}, {"tapeteGrande", tapeteGrande}, {"temaInicial", tema}});

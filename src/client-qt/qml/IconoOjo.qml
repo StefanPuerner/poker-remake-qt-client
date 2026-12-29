@@ -1,15 +1,13 @@
 // IconoOjo.qml — botón de "mostrar/ocultar contraseña" (ojo dibujado a
 // mano -- óvalo + pupila, con una raya diagonal encima cuando está
-// oculta -- en vez de un glifo "👁"/"🙈", que se ve distinto según la
-// fuente y no siempre está disponible). Pedido real de usuarios que
-// echaban en falta poder revisar lo que tecleaban, sobre todo en móvil
-// (ver el gemelo de este fichero en qml-mobile/), pero también en
-// escritorio (2026-09-14).
+// oculta -- en vez de un glifo "👁"/"🙈": mismo motivo que
+// IconoLupa.qml, ningún glifo así es fiable entre fuentes ni en este
+// build de Android). Pedido real de usuarios que echaban en falta poder
+// revisar lo que tecleaban, sobre todo en el teclado táctil (2026-09-14).
 //
-// Autocontenido -- ya trae su propia zona pulsable (algo más grande que
-// el dibujo, cómoda con ratón sin necesitar el tamaño táctil de móvil),
-// así que cada campo de contraseña solo tiene que ponerlo y escuchar
-// toggled().
+// Autocontenido -- ya trae su propia zona pulsable de Tema.tactil (igual
+// que IconoAjustes.qml), así que cada campo de contraseña solo tiene que
+// ponerlo y escuchar toggled(), sin repetir un MouseArea en cada sitio.
 pragma ComponentBehavior: Bound
 import QtQuick
 
@@ -20,13 +18,13 @@ Item {
     property color color: Tema.colorTextoTenue
     signal toggled()
 
-    implicitWidth: 28 * Tema.escala
-    implicitHeight: 28 * Tema.escala
+    implicitWidth: Tema.tactil
+    implicitHeight: Tema.tactil
 
     Rectangle {
         id: contorno
         anchors.centerIn: parent
-        width: parent.width * 0.75
+        width: parent.width * 0.42
         height: width * 0.6
         radius: height / 2
         color: "transparent"
@@ -43,8 +41,8 @@ Item {
     }
 
     // Raya diagonal -- "ojo tachado" -- solo mientras la contraseña sigue
-    // oculta. Mismo truco que el mango de una lupa dibujada a mano: un
-    // Rectangle rotado, no un glifo.
+    // oculta. Mismo truco que el mango de IconoLupa.qml: un Rectangle
+    // rotado, no un glifo.
     Rectangle {
         visible: boton.oculto
         anchors.centerIn: parent
@@ -57,9 +55,7 @@ Item {
 
     MouseArea {
         anchors.fill: parent
-        anchors.margins: -6 * Tema.escala
         cursorShape: Qt.PointingHandCursor
-        hoverEnabled: true
         onClicked: boton.toggled()
     }
 }

@@ -1,12 +1,17 @@
-// Avatar.qml — círculo + inicial (como siempre) con un "marco" opcional
-// alrededor, desbloqueable por logros. El círculo interior NUNCA cambia
-// (el día que haya foto de perfil, sustituye solo a la inicial, sin tocar
-// nada de aquí) -- toda la personalización vive en el marco. Ver el
-// lienzo de diseño aprobado (marcos de avatar) para el porqué de cada
-// estilo.
+// Avatar.qml — mismo rol que el de escritorio (ver
+// src/client-qt/qml/Avatar.qml), del que este fichero es un PORT
+// mecánico 2026-09-01 (Fase M0 del port de progresión a móvil, ver
+// memoria qt_mobile_progression_port_plan): la versión que había aquí
+// era una foto antigua, de antes de Hierro/Fase 5/podio -- este
+// reemplazo trae ese fichero al día entero. Única diferencia real con
+// el de escritorio: la ruta qrc de los iconos usa el URI de módulo de
+// este cliente (PokerQuick, no PokerQuick -- ver cmake/ClientesQt.cmake).
+// Si tocas el de escritorio, revisa también este.
 //
 // "marco" -- valores válidos:
-//   "ninguno"          -- sin marco, el círculo de siempre (Asiento hoy).
+//   "ninguno"          -- sin marco, el círculo de siempre.
+//   "hierro"           -- marco básico, desde tu primera partida ganada
+//        (también contra bots).
 //   "bronce"/"plata"/"oro"/"platino" -- nivel permanente por partidas
 //        ganadas, anillo metálico de 3 paradas, estático. Platino además
 //        lleva un brillo giratorio propio (lento, sin halo ni insignia)
@@ -15,6 +20,9 @@
 //        global (por victorias o por ratio) -- tratamiento completo:
 //        halo que respira + anillo degradado + barrido cónico + insignia
 //        (destello de 8 puntas con brillo, no un icono recortado a mano).
+//        Sin conectar a datos reales todavía (ver Avatar.qml de
+//        escritorio y memoria qt_nav_redesign_and_stats_plan) -- el
+//        código se queda listo, igual que en escritorio.
 //   "campeonVictorias2"/"campeonRatio2" -- puesto 2 -- mismo anillo pero
 //        halo más calmo (más lento, menos amplitud) y SIN barrido cónico;
 //        insignia algo más pequeña.
@@ -32,13 +40,8 @@ Item {
     required property string letra
     property string marco: "ninguno"
     property real tamano: 56 * Tema.escala
-    // Foto de avatar (2026-10-02) -- 0 = sin cuenta conocida (bots,
-    // invitados, o un sitio que todavía no pasa este dato), nunca pinta
-    // foto. Puramente de LECTURA: Avatar no pide nada por su cuenta, solo
-    // mira el caché que ya haya dejado redcliente.consultarFotoPerfil()
-    // (quien tiene host/puerto es el llamador -- Main.qml/Mesa.qml/
-    // Asiento.qml --, no este componente). Por eso el guard de
-    // "typeof redcliente" -- AvatarTest no registra ese contexto.
+    // Foto de avatar (2026-10-02) -- ver el comentario gemelo en el Avatar
+    // de escritorio (src/client-qt/qml/Avatar.qml) para el porqué completo.
     property int accountId: 0
     // redcliente.fotosCambios va en la condición a propósito: sin esa
     // lectura, el binding no se re-evalúa cuando llega la foto (un
@@ -62,13 +65,10 @@ Item {
 
     // ── Fase 5 del sistema de progresión: Textura/Efecto/Decoraciones ──
     // Capas NUEVAS, independientes del Material (marco de arriba, que
-    // NUNCA se compra). "" = nada equipado ahí. A PROPÓSITO no se pasan
-    // hoy en Asiento.qml/PopupPerfilJugador.qml/las filas de Ranking --
-    // esta primera versión solo pinta el loadout completo para uno mismo
-    // (Cuenta/Tienda), ver la nota de alcance en AccountManager::obtenerLoadout().
-    // Los códigos válidos son los mismos "codigo" de shop_items (ver la
-    // semilla en AccountManager.cpp) -- dibujarDecoracion() más abajo es
-    // quien conoce la lista completa.
+    // NUNCA se compra). "" = nada equipado ahí. Los códigos válidos son
+    // los mismos "codigo" de shop_items (ver la semilla en
+    // AccountManager.cpp) -- dibujarDecoracion() más abajo es quien
+    // conoce la lista completa.
     property string textura: ""              // "" | "trenzado" | "grabado" | "facetado"
     property string efecto: ""                // "" | "pulso" (brillo_giratorio de Platino es aparte, automático)
     // Efecto "codigo" o "codigo:variante" (2026-10-04): la variante es el color
@@ -86,30 +86,39 @@ Item {
     property string decoracionLateral1: ""
     property string decoracionLateral2: ""
     property string decoracionSuperior: ""
+    /// Lo que asoma por encima del Item con el adorno superior (una corona de cartas,
+    /// casi medio avatar): quien lo ponga dentro de algo que recorta deja ese hueco.
+    readonly property real asoma: esComposicionDeCartas(decoracionSuperior) ? tamano * 0.48
+                                : Temporadas.esDecoracion(decoracionSuperior) ? tamano * 0.52
+                                : decoracionSuperior !== "" ? tamano * 0.34 : tamano * 0.06
     // Acabado de cada decoración (fase 2 del material): "hierro"..
     // "platino", o "" = sigue al marco. Ver sufijoAcabado().
     property string acabadoLateral1: ""
     property string acabadoLateral2: ""
     property string acabadoSuperior: ""
 
-    // "hierro" -- marco básico, desde tu primera partida GANADA (pedido
-    // explícito 2026-08-31: antes de esto no se muestra ningún marco, ni
-    // siquiera de relleno -- ver la nota larga en tieneAlgoDeMarco de
-    // abajo sobre por qué se quitó el gris "sin material" que había aquí).
+    // "hierro" -- marco básico, desde tu primera partida GANADA.
     readonly property bool esTierMetalico: marco === "hierro" || marco === "bronce" ||
                                             marco === "plata" || marco === "oro" || marco === "platino"
     readonly property bool esPlatino: marco === "platino"
     // Textura/Efecto/Decoraciones (Fase 5) SOLO se pueden comprar/equipar
-    // si ya tienes marco de material (ver AccountManager::comprarObjeto()/
-    // equiparObjeto(), gate añadido 2026-08-31) -- así que en la práctica
-    // esto es siempre lo mismo que esTierMetalico. ANTES esta property
-    // también se activaba solo con tener textura/efecto/decoración puestos
-    // (para poder previsualizarlos sin marco todavía), pintando un gris
-    // "sin material" de relleno -- pero eso mostraba una vista previa que
-    // no reflejaba nada real (bug reportado: "si no hay marco, no podemos
-    // poner uno gris por la cara"). Simplificado: sin marco de verdad, no
-    // se pinta ningún anillo, punto.
-    readonly property bool tieneAlgoDeMarco: avatar.esTierMetalico
+    // si ya tienes marco de material -- así que en la práctica esto es
+    // siempre lo mismo que esTierMetalico. Sin marco de verdad, no se
+    // pinta ningún anillo, punto.
+    readonly property bool tieneAlgoDeMarco: avatar.esTierMetalico && avatar.marcoTemporada === null
+
+    // ── Temporada ──────────────────────────────────────────────────────
+    // El marco ganado en un podio ("t_<tema>_marco_<puesto>", en el hueco de la textura)
+    // sustituye al de nivel. El aura ("t_<tema>_aura", en el del efecto) solo se enciende
+    // cuando quien usa el Avatar lo dice: en la partida, al ir en cabeza y al ganar.
+    readonly property var marcoTemporada: {
+        const c = Temporadas.leer(avatar.textura);
+        return c !== null && c.pieza === "marco" ? c : null;
+    }
+    property string aura: ""        ///< "" | "lidera" | "gana"
+    readonly property string temaAura: Temporadas.temaSi(avatar.efecto, "aura")
+    /// Partículas del marco. Por debajo de este tamaño no se distinguen y solo gastan.
+    property bool conEfectos: avatar.tamano >= 34 * Tema.escala
 
     readonly property var coloresTier: ({
         "hierro":  ["#6e7580", "#7d848f", "#6a7079", "#3a3f46"],
@@ -123,6 +132,15 @@ Item {
     // marco de toda la vida. Plata en gris medio (no casi-blanco) para
     // que platino, con su brillo, se note claramente por encima. Hierro en
     // grafito mate a propósito -- el escalón más bajo, nada de brillo.
+    /// Los tres tonos del metal para AroMetal: destello, cuerpo y sombra.
+    readonly property var metales: ({
+        "hierro":  ["#B4BBC5", "#6E7580", "#24282E"],
+        "bronce":  ["#FFC79A", "#B5794C", "#3E2110"],
+        "plata":   ["#F7FAFC", "#A3ADB4", "#3C444B"],
+        "oro":     ["#FFE7AE", "#D9A44C", "#5E3B10"],
+        "platino": ["#FFFFFF", "#C9D4F4", "#5E6BA6"]
+    })
+    readonly property var metal: metales[marco] || metales["hierro"]
     readonly property var tierActual: coloresTier[marco] || ["", "", "", ""]
     // Alias -- se queda solo por compatibilidad con el resto del fichero
     // (gradiente/marcas cardinales/capaTextura ya usan este nombre).
@@ -145,7 +163,9 @@ Item {
     readonly property color colorLetraTier: !avatar.esTierMetalico ? Tema.colorAccent
                                             : (Tema.esTemaClaro && avatar.esPlatino)
                                               ? Qt.darker(avatar.tierActualColores[3], 1.35)
-                                              : avatar.tierActual[0]
+                                              // El hierro y el bronce son oscuros sobre el paño: se aclaran
+                                              // lo justo para que la inicial se lea.
+                                              : Qt.lighter(avatar.tierActual[0], avatar.tierActual[0].hslLightness < 0.6 ? 1.35 : 1)
 
     // ── Podio (campeón) -- puesto 1/2/3, dos categorías ─────────────────
     readonly property int posicionPodio: {
@@ -158,59 +178,73 @@ Item {
     readonly property bool esCategoriaRatio: avatar.marco.indexOf("Ratio") >= 0
     readonly property color colorCampeon: avatar.esCategoriaRatio ? "#8fc7d9" : "#e3bb82"
 
-    // Redondeado a entero -- bug real reportado 2026-08-31: "el borde
-    // superior izquierdo es muchísimo menos grueso que el inferior
-    // derecho... cuanto más pequeño peor". avatar.tamano viene casi
-    // siempre de "N * Tema.escala" (escala = min(width/1040,
-    // height/780) de la ventana), así que en la práctica SIEMPRE es
-    // fraccionario -- nucleo (el círculo interior) y marcoMetalico (el
-    // anillo) son dos Rectangle SEPARADOS, cada uno con anchors.centerIn
-    // sobre este Item; su centro coincide de forma exacta en aritmética
-    // real (los dos son avatar.width/2 por construcción), pero el
-    // renderer ajusta la posición X/Y y el ancho de cada Rectangle a
-    // píxel de pantalla POR SEPARADO -- con restos fraccionarios
-    // distintos (tamano vs. tamano*1.16), ese ajuste no cae igual para
-    // los dos círculos, y el resultado es un anillo más grueso de un
-    // lado que del otro. Más notorio a tamaños pequeños porque ese medio
-    // píxel de error es una fracción mayor del grosor total del anillo.
-    // Redondear aquí Y en marcoMetalico/nucleo (ver más abajo) deja a
-    // los tres con restos fraccionarios idénticos (todos enteros, resto
-    // cero), así que el renderer los ajusta igual y el anillo vuelve a
-    // quedar uniforme.
+    // Redondeado a entero -- nucleo (el círculo interior) y marcoMetalico
+    // (el anillo) son dos Rectangle SEPARADOS con anchors.centerIn sobre
+    // este Item; sin redondear, restos fraccionarios distintos entre los
+    // dos (tamano vs. tamano*1.16) hacen que el renderer los ajuste a
+    // píxel de pantalla de forma distinta, dando un anillo más grueso de
+    // un lado que del otro (más notorio a tamaños pequeños). Redondear
+    // aquí Y en marcoMetalico/nucleo deja a los tres con resto cero.
     width: Math.round(avatar.tamano)
     height: Math.round(avatar.tamano)
+
+    Loader {
+        anchors.centerIn: parent
+        active: avatar.aura !== "" && avatar.temaAura !== "" && avatar.visible
+        sourceComponent: AuraGanador {
+            tema: avatar.temaAura
+            ganando: avatar.aura === "gana"
+            animado: avatar.conEfectos
+            scale: avatar.tamano * 1.19 / (radioAvatar * 2)
+        }
+    }
 
     // ── Marco metálico (niveles permanentes) -- también sirve de "lienzo"
     // para Textura/Efecto/Decoraciones (Fase 5) cuando todavía no hay
     // Material propio (tieneAlgoDeMarco), con el gris neutro de arriba.
-    Rectangle {
+    // El metal lo pinta AroMetal (reflejos en abanico); hasta la 0.15 era un
+    // degradado vertical, y un aro iluminado de arriba abajo parece plástico.
+    Item {
         id: marcoMetalico
         visible: avatar.tieneAlgoDeMarco
         anchors.centerIn: parent
-        width: Math.round(avatar.tamano * 1.16)
+        width: Math.round(avatar.tamano * 1.18)
         height: width
-        radius: width / 2
-        // Tema claro (pendiente 8 de CLAUDE.md, 2026-09-10): el platino es
-        // casi blanco arriba y se perdía contra el fondo y contra el núcleo,
-        // los dos claros. Contorno por fuera (este borde) y por dentro (el
-        // Rectangle de antes de las marcas cardinales) en el tono oscuro del
-        // propio metal -- el mismo recurso que ya salvó a los iconos. En los
-        // temas oscuros no se pinta: allí el aro se separa solo, y es lo que
-        // se aprobó. Y solo en el platino: los demás metales se separan bien
-        // del fondo claro (confirmado por el usuario, 2026-09-10).
-        border.width: avatar.conContornoClaro ? avatar.grosorContorno : 0
-        border.color: avatar.colorContorno
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: avatar.tierActualColores[1] }
-            GradientStop { position: 0.45; color: avatar.tierActualColores[2] }
-            GradientStop { position: 1.0; color: avatar.tierActualColores[3] }
+        // Sombra de contacto: el avatar es una pieza apoyada, no una pegatina.
+        Rectangle {
+            width: parent.width
+            height: parent.height
+            y: avatar.tamano * 0.045
+            radius: width / 2
+            color: "black"
+            opacity: 0.38
         }
-        // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-        layer.enabled: true
-        layer.effect: ShaderEffect {
-            property variant source
-            property real amplitud: 3.0
-            fragmentShader: "qrc:/qt/qml/PokerQuick/assets/shaders/dither.frag.qsb"
+        AroMetal {
+            anchors.fill: parent
+            interior: 1 / 1.18
+            claro: avatar.metal[0]
+            medio: avatar.metal[1]
+            oscuro: avatar.metal[2]
+            // Platino: los reflejos dan la vuelta despacio (antes, un barrido blanco
+            // aparte por encima). Solo mientras se ve: una animación infinita en una
+            // pantalla oculta seguía gastando batería.
+            NumberAnimation on giro {
+                running: avatar.esPlatino && avatar.visible
+                loops: Animation.Infinite
+                from: 0
+                to: 2 * Math.PI
+                duration: 9000
+            }
+        }
+        // Tema claro (2026-09-10): el platino es casi blanco y se perdía contra el
+        // fondo y contra el núcleo, los dos claros: contorno por fuera y por dentro.
+        Rectangle {
+            visible: avatar.conContornoClaro
+            anchors.fill: parent
+            radius: width / 2
+            color: "transparent"
+            border.width: avatar.grosorContorno
+            border.color: avatar.colorContorno
         }
         // Contorno interior en tema claro -- ver el borde de marcoMetalico.
         // Justo por fuera del núcleo, que lo tapa por dentro: se ve como una
@@ -225,36 +259,24 @@ Item {
             border.width: avatar.grosorContorno
             border.color: avatar.colorContorno
         }
-        // Cuatro marcas cardinales -- mismo detalle "ornamentado" del
-        // lienzo aprobado, ahora más grandes y con borde propio para que
-        // se noten incluso al tamaño de Asiento (56px). Ocultas si hay
-        // una Textura puesta (bug real reportado 2026-08-31: "en los
-        // cambios de textura hay que eliminar los rombos, se ve mal" --
-        // los 4 rombos y el patrón grabado/trenzado/facetado de
-        // capaTextura compiten por el mismo espacio del anillo y quedan
-        // amontonados) Y TAMBIÉN oculta la del lado que ya ocupa una
-        // decoración de verdad (mismo motivo, pedido explícito
-        // 2026-08-31: "si se ocupa un slot, tiene que desaparecer el
-        // rombo en ese lado"). index: 0=arriba, 1=derecha, 2=abajo,
-        // 3=izquierda -- abajo no tiene decoración propia todavía, así
-        // que esa se queda siempre visible salvo con textura.
+        // Cuatro marcas cardinales -- ocultas si hay una Textura puesta
+        // (los 4 rombos y el patrón grabado/trenzado/facetado compiten
+        // por el mismo espacio y quedan amontonados) Y TAMBIÉN oculta la
+        // del lado que ya ocupa una decoración de verdad. index:
+        // 0=arriba, 1=derecha, 2=abajo, 3=izquierda -- abajo no tiene
+        // decoración propia todavía, así que esa se queda siempre
+        // visible salvo con textura.
         Repeater {
             model: 4
             delegate: Rectangle {
                 required property int index
-                visible: avatar.textura === "" && !(
+                visible: (avatar.textura === "" || avatar.textura.indexOf("t_") === 0) && !(
                     (index === 0 && avatar.decoracionSuperior !== "") ||
                     (index === 1 && avatar.decoracionLateral2 !== "") ||
                     (index === 3 && avatar.decoracionLateral1 !== ""))
                 width: Math.max(3, avatar.tamano * 0.09)
                 height: width
-                // Antes fijo a 1px -- a tamaños pequeños (Perfil, 72px)
-                // esos 1px son una fracción mucho mayor de la marca que a
-                // tamaños grandes (Tienda, 120px), así que la marca se
-                // veía más redondeada/blanda cuanto más pequeño el
-                // avatar -- posible causa de "se ve descuadrada la
-                // Perfil cuando es más pequeña" (2026-08-31, en
-                // investigación). Proporcional ahora, mismo aspecto a
+                // Proporcional (no fijo a 1px) -- mismo aspecto a
                 // cualquier tamaño.
                 radius: width * 0.08
                 color: "#fff8ec"
@@ -264,12 +286,7 @@ Item {
                 // Referencia explícita a marcoMetalico (por id) en vez de
                 // "parent" -- un Repeater no garantiza que sus delegates
                 // tengan ya un parent válido en el instante en que se
-                // evalúan estos bindings de anchors por primera vez (visto
-                // en producción: "Cannot read property ... of null" al
-                // reconstruir listas de amigos con muchos avatares a la
-                // vez, 2026-08-27). "parent" apuntaba a lo mismo en la
-                // práctica una vez asentado, pero por un instante puede ser
-                // null -- referenciar el id evita esa ventana.
+                // evalúan estos bindings de anchors por primera vez.
                 anchors.horizontalCenter: index % 2 === 0 ? marcoMetalico.horizontalCenter : undefined
                 anchors.verticalCenter: index % 2 === 1 ? marcoMetalico.verticalCenter : undefined
                 anchors.top: index === 0 ? marcoMetalico.top : undefined
@@ -287,13 +304,13 @@ Item {
     // avatares que hoy no equipan ninguna.
     Canvas {
         id: capaTextura
-        visible: avatar.tieneAlgoDeMarco && avatar.textura !== ""
+        visible: avatar.tieneAlgoDeMarco && avatar.textura !== "" && avatar.textura.indexOf("t_") !== 0
         anchors.fill: marcoMetalico
         // Canvas no repinta solo porque una property que onPaint lee haya
-        // cambiado (a diferencia de un binding normal) -- sin esto, pasar
-        // el ratón por distintas texturas en la Tienda (o equipar una de
-        // verdad) dejaba el dibujo congelado en lo que hubiera al crearse
-        // el Canvas. Mismo patrón que decoLateralIzq/Der/Superior más abajo.
+        // cambiado (a diferencia de un binding normal) -- sin esto,
+        // cambiar de textura (en la Tienda, o al equipar una de verdad)
+        // dejaba el dibujo congelado en lo que hubiera al crearse el
+        // Canvas. Mismo patrón que decoLateralIzq/Der/Superior más abajo.
         property string texturaPintada: avatar.textura
         onTexturaPintadaChanged: requestPaint()
         property var colorPintado: avatar.tierActualColores
@@ -344,45 +361,23 @@ Item {
                 }
             } else if (avatar.textura === "canto_ficha") {
                 // Muescas alternas alrededor del aro, como el canto
-                // rayado de una ficha de póker de verdad -- pedido
-                // explícito 2026-08-31. Los tramos "claros" son el propio
-                // degradado de marcoMetalico ya pintado debajo (no hace
-                // falta dibujarlos); encima solo van la sombra de cada
-                // muesca y su filo iluminado.
+                // rayado de una ficha de póker de verdad. Los tramos
+                // "claros" son el propio degradado de marcoMetalico ya
+                // pintado debajo (no hace falta dibujarlos); encima solo
+                // van la sombra de cada muesca y su filo iluminado.
                 //
-                // TERCERA versión (2026-09-09, bug real reportado: "está
-                // hecha de forma muy simple con rectángulos en el marco y
-                // eso se ve, no se ve limpio"). Historial, porque las dos
-                // primeras fallaron por motivos distintos:
-                //   1ª: arcos gruesos con stroke() de color plano. En las
-                //       zonas donde el degradado del anillo ya era oscuro
-                //       el tramo desaparecía; aspecto desigual.
-                //   2ª: rectángulos negros semitransparentes rotados
-                //       (fillRect). Resolvió lo del degradado, pero un
-                //       rectángulo tiene los cuatro cantos RECTOS y el
-                //       anillo es curvo: sus esquinas exteriores se salían
-                //       del aro y las interiores dejaban un escalón. A
-                //       tamaño grande eso se lee como "rectángulos pegados
-                //       encima", que es exactamente lo que se reportó.
-                //   3ª (esta): cada muesca es un SECTOR DE CORONA
-                //       CIRCULAR de verdad -- arco exterior + arco
-                //       interior cerrando el camino --, así que sus dos
-                //       bordes largos son concéntricos con el anillo y no
-                //       hay nada que se salga ni ningún escalón. Además va
-                //       en DOS pasadas: la sombra de la muesca y, medio
-                //       paso más allá, un filo claro. Eso es lo que hace
-                //       que se lea como metal fresado y no como barras
-                //       pintadas: en un canto real lo que ves es la
-                //       alternancia sombra/brillo, no manchas oscuras.
+                // Cada muesca es un SECTOR DE CORONA CIRCULAR (arco
+                // exterior + arco interior), no un rectángulo rotado:
+                // antes las esquinas rectas se salían del aro por fuera y
+                // dejaban escalón por dentro, y a tamaño grande eso se
+                // leía como "rectángulos pegados encima" (bug real
+                // reportado 2026-09-09). Las dos pasadas sombra/brillo
+                // son lo que lo hace parecer metal fresado.
                 var segmentos = 18;
                 var paso = (Math.PI * 2) / segmentos;
-                // El anillo visible va del borde del núcleo (radio
-                // r/1.16, ver marcoMetalico/nucleo) al borde exterior.
-                // Las muescas ocupan la franja de fuera, sin llegar del
-                // todo al filo para que el aro conserve su contorno.
                 var rInt = r * 0.885;
                 var rExt = r * 0.995;
-                var holgura = paso * 0.16;   // separación entre muescas
+                var holgura = paso * 0.16;
                 var muesca = function(desde, color, alfa) {
                     ctx.fillStyle = color;
                     ctx.globalAlpha = alfa;
@@ -531,40 +526,6 @@ Item {
         }
     }
 
-    // ── Brillo exclusivo de Platino -- lo distingue de Plata a simple
-    // vista sin necesitar la parafernalia de campeón (sin halo, sin
-    // insignia): un barrido lento y sutil sobre el propio anillo.
-    Item {
-        visible: avatar.esPlatino
-        anchors.centerIn: parent
-        width: Math.round(avatar.tamano * 1.16)
-        height: width
-        RotationAnimation on rotation {
-            running: avatar.esPlatino
-            loops: Animation.Infinite
-            from: 0; to: 360
-            duration: 7000
-        }
-        Rectangle {
-            anchors.fill: parent
-            radius: width / 2
-            rotation: parent.rotation
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 0.85; color: "transparent" }
-                GradientStop { position: 0.93; color: "#ffffff" }
-                GradientStop { position: 1.0; color: "transparent" }
-            }
-            // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-            layer.enabled: true
-            layer.effect: ShaderEffect {
-                property variant source
-                property real amplitud: 3.0
-                fragmentShader: "qrc:/qt/qml/PokerQuick/assets/shaders/dither.frag.qsb"
-            }
-        }
-    }
-
     // ── Marco de campeón (transitorio, animado) -- halo que respira.
     // Puesto 3 no lo lleva (tinte estático, sin animación).
     Rectangle {
@@ -597,60 +558,46 @@ Item {
     // niveles permanentes (no un borde plano) para que el podio se note
     // por encima, no por debajo. El puesto 3 lo lleva más fino y
     // atenuado -- su "tinte estático".
-    Rectangle {
+    AroMetal {
         visible: avatar.esCampeon
         anchors.centerIn: parent
-        width: avatar.tamano * (avatar.posicionPodio === 3 ? 1.1 : 1.16)
+        width: avatar.tamano * (avatar.posicionPodio === 3 ? 1.12 : 1.18)
         height: width
-        radius: width / 2
-        opacity: avatar.posicionPodio === 3 ? 0.6 : 1.0
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: Qt.lighter(avatar.colorCampeon, 1.4) }
-            GradientStop { position: 0.45; color: avatar.colorCampeon }
-            GradientStop { position: 1.0; color: Qt.darker(avatar.colorCampeon, 1.7) }
-        }
-        // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-        layer.enabled: true
-        layer.effect: ShaderEffect {
-            property variant source
-            property real amplitud: 3.0
-            fragmentShader: "qrc:/qt/qml/PokerQuick/assets/shaders/dither.frag.qsb"
-        }
-    }
-    // Barrido cónico -- por encima del anillo, solo el puesto 1 lo lleva
-    // ("sin rotación" para el 2 y el 3, tal como se acordó).
-    Item {
-        visible: avatar.esCampeon && avatar.posicionPodio === 1
-        anchors.centerIn: parent
-        width: Math.round(avatar.tamano * 1.16)
-        height: width
-        RotationAnimation on rotation {
-            running: avatar.esCampeon && avatar.posicionPodio === 1
+        opacity: avatar.posicionPodio === 3 ? 0.75 : 1.0
+        interior: avatar.posicionPodio === 3 ? 1 / 1.12 : 1 / 1.18
+        claro: Qt.lighter(avatar.colorCampeon, 1.35)
+        medio: avatar.colorCampeon
+        oscuro: Qt.darker(avatar.colorCampeon, 2.6)
+        // Solo el puesto 1 gira ("sin rotación" para el 2 y el 3).
+        NumberAnimation on giro {
+            running: avatar.esCampeon && avatar.posicionPodio === 1 && avatar.visible
             loops: Animation.Infinite
-            from: 0; to: 360
+            from: 0
+            to: 2 * Math.PI
             duration: 5000
-        }
-        Rectangle {
-            anchors.fill: parent
-            radius: width / 2
-            rotation: parent.rotation
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 0.82; color: "transparent" }
-                GradientStop { position: 0.9; color: Qt.lighter(avatar.colorCampeon, 1.5) }
-                GradientStop { position: 1.0; color: "transparent" }
-            }
-            // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-            layer.enabled: true
-            layer.effect: ShaderEffect {
-                property variant source
-                property real amplitud: 3.0
-                fragmentShader: "qrc:/qt/qml/PokerQuick/assets/shaders/dither.frag.qsb"
-            }
         }
     }
 
-    // ── Círculo base -- SIEMPRE igual, con o sin marco ──────────────────
+    // Sin marco todavía: aun así, pieza terminada -- canto oscuro alrededor y el
+    // hilo dorado tenue de las placas (lo pone el borde de "nucleo").
+    Rectangle {
+        visible: !avatar.tieneAlgoDeMarco && !avatar.esCampeon
+        anchors.centerIn: parent
+        width: Math.round(avatar.tamano * 1.08)
+        height: width
+        radius: width / 2
+        color: Tema.esTemaClaro ? "#8F7A4C" : Qt.darker(Tema.colorPanel, 2.2)
+        Rectangle {
+            width: parent.width
+            height: parent.height
+            y: avatar.tamano * 0.045
+            z: -1
+            radius: width / 2
+            color: "black"
+            opacity: 0.35
+        }
+    }
+
     Rectangle {
         id: nucleo
         anchors.centerIn: parent
@@ -668,23 +615,20 @@ Item {
         // tenue (filas de Ranking).
         readonly property bool bordeNeutro: Qt.colorEqual(avatar.colorBorde, Tema.colorBorde)
                                             || avatar.colorBorde.a < 0.5
-        border.width: avatar.tieneAlgoDeMarco && bordeNeutro ? 0 : 2
+        border.width: avatar.tieneAlgoDeMarco && bordeNeutro ? 0 : Math.max(1.5, avatar.tamano * 0.035)
         // Overridable -- Asiento.qml lo pone a Tema.colorAccent cuando es
         // el turno de este jugador, la fila de Ranking cuando es "tú". El
         // resto del componente no sabe nada de turnos ni de "soy yo".
-        border.color: avatar.colorBorde
+        border.color: bordeNeutro ? Tema.conAlfa(Tema.colorAccent, 0.45) : avatar.colorBorde
         Behavior on border.color {
             ColorAnimation { duration: 150 }
         }
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.6) }
-            GradientStop { position: 1.0; color: Tema.colorPanel }
+            GradientStop { position: 0.0; color: Tema.esTemaClaro ? "#4A3A1E" : Qt.lighter(Tema.colorPanel, 2.0) }
+            GradientStop { position: 1.0; color: Tema.esTemaClaro ? "#2A2010" : Tema.colorPanel }
         }
         // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-        // Desactivado con foto: el shader anti-bandas del degradado plano
-        // no pinta nada útil sobre una foto real (solo ruido visible de
-        // más) -- y layer.enabled captura TODOS los hijos (incluida la
-        // foto de abajo), así que sin este guard se procesaría dos veces.
+        // Desactivado con foto -- ver el comentario gemelo en el Avatar de escritorio.
         layer.enabled: !avatar.tieneFoto
         layer.effect: ShaderEffect {
             property variant source
@@ -698,15 +642,11 @@ Item {
             color: avatar.esCampeon ? avatar.colorCampeon
                    : avatar.esTierMetalico ? avatar.colorLetraTier
                    : Tema.colorAccent
-            font.pixelSize: avatar.tamano * 0.36
+            font.pixelSize: Math.max(1, avatar.tamano * 0.50)
+            font.bold: true
             font.family: Tema.fuenteElegante
         }
-        // Foto de avatar -- recortada a círculo con MultiEffect+maskSource,
-        // mismo patrón ya usado en Tapete.qml (capaMadera/mascaraMadera):
-        // la Image real queda invisible, MultiEffect pinta su propia copia
-        // ya enmascarada. Inset por border.width para que el aro de nucleo
-        // (si lo hay) se siga viendo alrededor de la foto, no tapado por
-        // ella.
+        // Foto de avatar -- ver el comentario gemelo en el Avatar de escritorio.
         Item {
             id: capaFoto
             visible: false
@@ -739,6 +679,17 @@ Item {
             source: capaFoto
             maskEnabled: true
             maskSource: mascaraFoto
+        }
+    }
+
+    Loader {
+        anchors.centerIn: parent
+        active: avatar.marcoTemporada !== null
+        sourceComponent: MarcoTemporada {
+            tamano: Math.round(avatar.tamano * 1.19)
+            tema: avatar.marcoTemporada ? avatar.marcoTemporada.tema : "origen"
+            puesto: avatar.marcoTemporada ? avatar.marcoTemporada.puesto : 0
+            conEfectos: avatar.conEfectos
         }
     }
 
@@ -857,22 +808,14 @@ Item {
 
     // ── Fase 5 del sistema de progresión: Decoraciones -- dos slots
     // laterales (misma forma, "cualquier decoración cabe en cualquiera de
-    // los dos", ver el diseño) + uno superior, más ancho. Se dibujan
-    // ALREDEDOR de la marca cardinal correspondiente (que se oculta en
-    // cuanto el lado se ocupa, ver el Repeater de marcoMetalico más
-    // arriba), no encajados dentro de ella.
+    // los dos") + uno superior, más ancho. Se dibujan ALREDEDOR de la
+    // marca cardinal correspondiente (que se oculta en cuanto el lado se
+    // ocupa, ver el Repeater de marcoMetalico más arriba), no encajados
+    // dentro de ella.
     //
-    // Iconos reales de game-icons.net (CC BY 3.0) en vez de dibujado a
-    // mano en Canvas (bug real reportado 2026-08-31: "se ve honestamente
-    // mal, simple, raro, sin terminar" -- el problema no era un límite de
-    // Qt Quick, era el propio arte improvisado). Recoloreados al estilo
-    // de la app (assets/iconos/, ver el comentario de cmake/ClientesQt.cmake);
-    // más candidatos sin usar en assets/iconos_candidatos/. Agrandados y
-    // rehecho el engaste de las gemas 2026-08-31 tras una segunda ronda
-    // de feedback en vivo ("necesito que sea mucho más grande" / "una
-    // gema enana sola, podríamos pensar en usar las gemas de otra
-    // forma"). Crédito por icono (autor/nombre original en
-    // game-icons.net):
+    // Iconos reales de game-icons.net (CC BY 3.0). Recoloreados al estilo
+    // de la app (assets/iconos/, ver el comentario de cmake/ClientesQt.cmake).
+    // Crédito por icono (autor/nombre original en game-icons.net):
     //   gema_roja/azul  -- lorc/cut-diamond (gema tallada de verdad, no
     //                      la insignia plana "badges/diamond" original)
     //   punto_de_luz    -- delapouite/sparkles
@@ -881,48 +824,31 @@ Item {
     //   colmillo        -- skoll/fangs
     //   ojo_vigilante   -- delapouite/eye-target
     //   corona_laurel   -- lorc/laurel-crown
-    //   corona_real     -- delapouite/imperial-crown
     //   cinta_ondulada  -- lorc/ribbon
     //   constelacion    -- delapouite/star-formation
     //   corona_inicial  -- lorc/crown
     //   mano_real       -- abanico de 5 cartas, ver más abajo (autor
     //                      "aussiesim", cards 10/J/Q/K/A de picas)
+    //   corona_real     -- delapouite/imperial-crown
     //   palos_en_fila   -- badges/{club,diamond,heart,spade} sobre una
     //                      placa de marfil, compuesto al generar el PNG
-    // "rombo_hueco" quitado del catálogo 2026-08-31 ("es inútil").
-    //
-    // Segunda tanda 2026-09-09 -- los PNG se REGENERAN con
-    // scripts/generar_iconos.sh (antes se hacían a mano, sin receta). Dos
-    // cambios de fondo, los dos por feedback en vivo:
-    //   * Cada icono lleva ahora contorno oscuro + degradado, no un color
-    //     plano. El color plano hacía que los iconos claros
-    //     (constelación era blanco puro, colmillo, punto de luz)
-    //     DESAPARECIERAN sobre el tema claro, y que todos se vieran sin
-    //     volumen.
-    //   * "pila_fichas" cambia de icono (era delapouite/coins-pile): a
-    //     tamaño de decoración aquel montón se leía como un bloque
-    //     dorado con topos, no como fichas.
+    // Los PNG se regeneran con scripts/generar_iconos.sh: llevan contorno
+    // oscuro + degradado, no un color plano. El color plano hacía
+    // desaparecer los iconos claros sobre el tema claro (constelación era
+    // blanco puro) y los dejaba sin volumen.
     function rutaIconoDecoracion(codigo, acabado) {
         var base = "qrc:/qt/qml/PokerQuick/assets/iconos/";
-        // Simplificado 2026-09-01 (pedido explícito: "que el proceso de
-        // añadir un objeto... sea muy sencillo y directo") -- antes esto
-        // era un switch con un "case" por cada decoración nueva, así que
-        // cada decoración SIMPLE (un solo icono, sin composición propia)
-        // obligaba a tocar este fichero. Ahora la regla es "el nombre del
-        // fichero es el propio código" y solo hacen falta casos
-        // especiales para lo que NO sigue esa regla: nada equipado, o un
-        // código que se compone aparte con varias piezas (las cartas de
-        // la baraja llevan su propio respaldo de color -- ver esCarta/
-        // colorPaloCarta --, y cualquier corona de cartas de
-        // composicionesCartas se pinta en coronaDeCartas más abajo, no
-        // como una sola Image).
-        //
-        // "palos_en_fila" ERA otro caso especial (un Row de cuatro
-        // suit_*.png): desde 2026-09-09 la placa con los cuatro palos se
-        // compone al generar el PNG (scripts/generar_iconos.sh), así que
-        // vuelve a cumplir la regla del nombre y ya no necesita nada
-        // aquí -- ni en Main.qml::rutaIconoObjetoTienda().
-        if (codigo === "" || avatar.esComposicionDeCartas(codigo)) {
+        // Regla: "el nombre del fichero es el propio código" -- solo
+        // hacen falta casos especiales para lo que NO sigue esa regla:
+        // nada equipado, o un código que se compone aparte con varias
+        // piezas (las cartas de la baraja llevan su propio respaldo de
+        // color -- ver esCarta/colorPaloCarta -- y cualquier corona de
+        // cartas de composicionesCartas se pinta en coronaDeCartas más
+        // abajo, no como una sola Image). "palos_en_fila" ERA otro caso
+        // especial: desde 2026-09-09 la placa con los cuatro palos se
+        // compone al generar el PNG, así que vuelve a cumplir la regla.
+        // Las decoraciones de temporada se dibujan en vivo (DecoracionPoker), no son imagen.
+        if (codigo === "" || Temporadas.esDecoracion(codigo) || avatar.esComposicionDeCartas(codigo)) {
             return "";
         }
         return base + codigo + avatar.sufijoAcabado(codigo, acabado || "") + ".png";
@@ -954,65 +880,50 @@ Item {
         return (metal === "" || metal === "oro") ? "" : "_" + metal;
     }
     // Gemas -- engaste de metal en forma de rombo (como la propia gema)
-    // detrás del icono, del color del marco -- pedido explícito
-    // 2026-08-31: "una gema enana sola... una más realista, como una
-    // joya en un marco de metal del color del marco". SEGUNDO intento:
-    // el primero (círculo de fondo) se veía como una esfera gris con un
-    // punto perdido dentro -- este usa el icono nuevo "cut-diamond" (una
-    // gema tallada de verdad, no la insignia plana de antes) MUCHO más
-    // grande dentro de un engaste romboidal a juego, verificado con una
-    // maqueta antes de aplicarlo.
+    // detrás del icono, del color del marco.
     function esGema(codigo) {
         return codigo === "gema_roja" || codigo === "gema_azul";
     }
     // Cualquier carta suelta -- "carta_poker" hoy, más las 52 de la
-    // baraja completa del selector nuevo (ver el picker más abajo),
-    // todas con el mismo prefijo. El icono real (aussiesim) es un
-    // recorte: el número/letra y el palo son AGUJEROS transparentes en
-    // el propio path, no un color de relleno -- se veían bien sobre el
-    // fondo oscuro de la app por pura casualidad, pero recortados de
-    // verdad (sin relleno) y totalmente invisibles en un tema claro
-    // (bug real reportado 2026-08-31). El respaldo oscuro de abajo
-    // resuelve las dos cosas a la vez: los agujeros pasan a mostrar ESE
-    // respaldo (relleno de verdad, no el fondo de la app) y su borde
-    // hace de contorno visible en cualquier tema.
+    // baraja completa, todas con el mismo prefijo. El icono real
+    // (aussiesim) es un recorte: el número/letra y el palo son AGUJEROS
+    // transparentes en el propio path, no un color de relleno -- el
+    // respaldo de abajo resuelve que se vean bien en cualquier tema (los
+    // agujeros muestran ESE respaldo, no el fondo de la app) y da
+    // contorno visible.
     function esCarta(codigo) {
         return codigo.indexOf("carta_") === 0;
     }
     // Rojo para corazones/diamantes, negro para tréboles/picas -- como
     // una carta de verdad. El respaldo de abajo (ver decoLateralIzq/Der
-    // y coronaManoReal) es lo que da color al número/palo (agujeros
+    // y coronaDeCartas) es lo que da color al número/palo (agujeros
     // transparentes en el icono real), así que este color es el que de
-    // verdad se ve -- antes era un gris fijo para las 52, sin distinguir
-    // palo (bug real reportado 2026-08-31: "donde esta el problema con
-    // las cartas tradicionalmente negras y rojas??").
+    // verdad se ve.
     function colorPaloCarta(codigo) {
         return (codigo.indexOf("_corazones") >= 0 || codigo.indexOf("_diamantes") >= 0)
                ? "#8a2c22" : "#1c1c1c";
     }
     // Proporción ancho:alto real de los iconos de carta (aussiesim,
-    // medida tras recortar el margen transparente -- ver
-    // assets/iconos_candidatos/README.md). El respaldo de color (ver
-    // esCarta más arriba) tenía su propia fórmula de tamaño, sin
-    // relación con esta -- no coincidía con el tamaño real de la imagen
-    // y se veía como un rectángulo suelto detrás en vez de crecer con la
-    // carta (bug real reportado 2026-08-31: "el fondo de color... no
-    // escala con el tamaño de la carta"). Con los dos midiendo a partir
-    // de la MISMA proporción, siempre coinciden.
+    // medida tras recortar el margen transparente). El respaldo de color
+    // (ver esCarta más arriba) mide a partir de la MISMA proporción,
+    // para que siempre coincidan con el tamaño real de la imagen.
     readonly property real aspectoCarta: 0.756
-    // Y cuánto de ese PNG es margen transparente: el naipe mide 218x288
-    // dentro de un lienzo de 320x320, así que para que el naipe salga de
-    // un ancho dado, la Image tiene que ser 320/218 más ancha que él.
-    //
-    // Sin esta cuenta la Image se ponía "del tamaño del hueco" y, como el
-    // lienzo del PNG es CUADRADO y el hueco no, PreserveAspectFit
-    // encogía el naipe hasta dejarlo bastante más pequeño que su propio
-    // respaldo de color -- de ahí "el borde de fondo de color es
-    // demasiado predominante" (2026-09-09). Ahora el respaldo se calcula
-    // a PARTIR del naipe y no al revés, así que el borde es un margen
-    // fino y parejo por los cuatro lados.
+    // Y cuánto del PNG es margen transparente: el naipe mide 218x288 en
+    // un lienzo de 320x320. Sin esta cuenta la Image se ponía "del tamaño
+    // del hueco" y, con un lienzo cuadrado dentro de un hueco que no lo
+    // es, PreserveAspectFit dejaba el naipe más pequeño que su propio
+    // respaldo de color (bug real reportado 2026-09-09: "el borde de
+    // fondo de color es demasiado predominante").
     readonly property real escalaLienzoCarta: 320 / 218
 
+    component DecoracionViva: Loader {
+        id: viva
+        property string codigo: ""
+        property real tam: 10
+        anchors.centerIn: parent
+        active: Temporadas.esDecoracion(codigo)
+        sourceComponent: DecoracionPoker { variante: viva.codigo; scale: viva.tam / 150; animado: avatar.conEfectos }
+    }
     Item {
         id: decoLateralIzq
         property string codigo: avatar.decoracionLateral1
@@ -1021,15 +932,12 @@ Item {
         width: avatar.tamano * 0.46
         height: width
         // Alto del naipe dentro del hueco -- subido de 0.68 a 0.86
-        // (pedido explícito 2026-09-09: "aumenta un poco su tamaño").
+        // (pedido explícito 2026-09-09).
         readonly property real altoCarta: height * 0.86
         readonly property real anchoCarta: altoCarta * avatar.aspectoCarta
-        // -0.50 en vez de -0.42 -- el rombo/la carta quedaban demasiado
-        // volcados hacia fuera del anillo (bug real reportado
-        // 2026-08-31: "esta mas movido hacia fuera"); con la mitad del
-        // hueco solapando el anillo, el centro de la decoración cae
-        // justo en el borde, igual que las marcas cardinales a las que
-        // sustituye.
+        // -0.50 -- con la mitad del hueco solapando el anillo, el centro
+        // de la decoración cae justo en el borde, igual que las marcas
+        // cardinales a las que sustituye.
         anchors.right: marcoMetalico.left
         anchors.rightMargin: -width * 0.50
         anchors.verticalCenter: marcoMetalico.verticalCenter
@@ -1059,8 +967,7 @@ Item {
             anchors.centerIn: parent
             visible: avatar.esCarta(decoLateralIzq.codigo)
             // Se dimensiona A PARTIR del naipe (altoCarta/anchoCarta)
-            // más un margen fino -- así el respaldo queda detrás de la
-            // carta exacta, no un rectángulo de otro tamaño.
+            // más un margen fino, no al revés.
             height: decoLateralIzq.altoCarta * 1.05
             width: decoLateralIzq.anchoCarta * 1.07
             radius: width * 0.13
@@ -1070,9 +977,9 @@ Item {
         }
         Image {
             anchors.centerIn: parent
-            // Para una carta la Image es CUADRADA (el lienzo del PNG lo
-            // es) y más grande que el naipe -- justo lo que hace falta
-            // para que el naipe acabe midiendo anchoCarta x altoCarta.
+            // Para una carta la Image es CUADRADA (como el lienzo del
+            // PNG) y más grande que el naipe, para que el naipe acabe
+            // midiendo anchoCarta x altoCarta.
             width: avatar.esGema(decoLateralIzq.codigo) ? parent.width * 0.52
                  : avatar.esCarta(decoLateralIzq.codigo) ? decoLateralIzq.anchoCarta * avatar.escalaLienzoCarta
                  : parent.width
@@ -1081,13 +988,13 @@ Item {
                   : parent.height
             fillMode: Image.PreserveAspectFit
             smooth: true
-            // Sin mipmap, encoger un PNG de varios cientos de píxeles
-            // hasta los ~40 de una decoración deja bordes dentados: ESO,
-            // y no la resolución del fichero, es lo que se veía
-            // "pixelado" (2026-09-09).
+            // Sin mipmap, encoger el PNG hasta los ~40 px de una
+            // decoración deja bordes dentados: ESO, y no la resolución
+            // del fichero, es lo que se veía "pixelado".
             mipmap: true
             source: avatar.rutaIconoDecoracion(decoLateralIzq.codigo, decoLateralIzq.acabado)
         }
+        DecoracionViva { codigo: decoLateralIzq.codigo; tam: parent.width * 1.5 }
     }
     Item {
         id: decoLateralDer
@@ -1097,7 +1004,7 @@ Item {
         width: avatar.tamano * 0.46
         height: width
         // Alto del naipe dentro del hueco -- subido de 0.68 a 0.86
-        // (pedido explícito 2026-09-09: "aumenta un poco su tamaño").
+        // (pedido explícito 2026-09-09).
         readonly property real altoCarta: height * 0.86
         readonly property real anchoCarta: altoCarta * avatar.aspectoCarta
         anchors.left: marcoMetalico.right
@@ -1137,9 +1044,9 @@ Item {
         }
         Image {
             anchors.centerIn: parent
-            // Para una carta la Image es CUADRADA (el lienzo del PNG lo
-            // es) y más grande que el naipe -- justo lo que hace falta
-            // para que el naipe acabe midiendo anchoCarta x altoCarta.
+            // Para una carta la Image es CUADRADA (como el lienzo del
+            // PNG) y más grande que el naipe, para que el naipe acabe
+            // midiendo anchoCarta x altoCarta.
             width: avatar.esGema(decoLateralDer.codigo) ? parent.width * 0.52
                  : avatar.esCarta(decoLateralDer.codigo) ? decoLateralDer.anchoCarta * avatar.escalaLienzoCarta
                  : parent.width
@@ -1148,28 +1055,24 @@ Item {
                   : parent.height
             fillMode: Image.PreserveAspectFit
             smooth: true
-            // Sin mipmap, encoger un PNG de varios cientos de píxeles
-            // hasta los ~40 de una decoración deja bordes dentados: ESO,
-            // y no la resolución del fichero, es lo que se veía
-            // "pixelado" (2026-09-09).
+            // Sin mipmap, encoger el PNG hasta los ~40 px de una
+            // decoración deja bordes dentados: ESO, y no la resolución
+            // del fichero, es lo que se veía "pixelado".
             mipmap: true
             source: avatar.rutaIconoDecoracion(decoLateralDer.codigo, decoLateralDer.acabado)
         }
+        DecoracionViva { codigo: decoLateralDer.codigo; tam: parent.width * 1.5 }
     }
     // Toda decoración superior que sea UNA imagen se pinta aquí; las
-    // "coronas de cartas" (mano_real y compañía, ver composicionesCartas
-    // más abajo) viven fuera, ancladas directamente a marcoMetalico --
-    // ver coronaDeCartas.
+    // "coronas de cartas" viven fuera, ancladas a marcoMetalico -- ver
+    // coronaDeCartas.
     //
-    // "palos_en_fila" tenía aquí dentro su propio Row de cuatro
-    // suit_*.png hasta 2026-09-09. Se quitó al arreglar el objeto: los
-    // palos salían en crema (picas y tréboles deben ser NEGROS, pedido
-    // explícito) y pintarlos de negro sin más habría recreado el mismo
-    // bug en espejo, invisibles sobre el tema oscuro. Ahora los cuatro
-    // van sobre una placa de marfil compuesta al generar el PNG
-    // (scripts/generar_iconos.sh), que se lee igual en los dos temas y
-    // encima es lo que hace una carta de verdad -- y de paso esto vuelve
-    // a ser una Image normal, sin caso especial.
+    // "palos_en_fila" tenía aquí su propio Row de cuatro suit_*.png hasta
+    // 2026-09-09. Los palos salían en crema y deben ser NEGROS (picas y
+    // tréboles), pero pintarlos de negro sin más habría recreado el mismo
+    // bug en espejo: invisibles sobre el tema oscuro. Ahora los cuatro
+    // van sobre una placa de marfil compuesta al generar el PNG, que se
+    // lee igual en los dos temas -- y esto vuelve a ser una Image normal.
     Item {
         id: decoSuperior
         property string codigo: avatar.decoracionSuperior
@@ -1188,21 +1091,17 @@ Item {
             mipmap: true
             source: avatar.rutaIconoDecoracion(decoSuperior.codigo, decoSuperior.acabado)
         }
+        DecoracionViva { codigo: decoSuperior.codigo; tam: avatar.tamano * 0.86; anchors.verticalCenterOffset: -avatar.tamano * 0.06 }
     }
 
     // "Corona de cartas" -- GENÉRICA, corona de N cartas reales
     // repartidas en arco sobre el borde superior del anillo, cada una
-    // girada según su propio ángulo y solapándose con la siguiente.
-    // Sistema añadido 2026-09-01 (pedido explícito: "quiero que diseñes
-    // e implementes un sistema... que el proceso de añadir un objeto...
-    // sea muy sencillo y directo") -- antes cada decoración de "varias
-    // cartas en abanico" (empezó con mano_real) era su propio Repeater
-    // copiado y pegado; ahora es UNA tabla (composicionesCartas) más
-    // este único bloque, así que un logro nuevo con este tipo de
-    // recompensa es una fila nueva en la tabla, sin tocar nada de aquí
-    // abajo. Reutiliza los mismos 52 PNG de la baraja (carta_<rango>_
-    // <palo>.png) que ya usa el selector de la Tienda -- ningún icono
-    // nuevo hace falta para una decoración de este tipo.
+    // girada según su propio ángulo y solapándose con la siguiente. UNA
+    // tabla (composicionesCartas) más este único bloque -- un logro
+    // nuevo con este tipo de recompensa es una fila nueva en la tabla,
+    // sin tocar nada de aquí abajo. Reutiliza los mismos 52 PNG de la
+    // baraja (carta_<rango>_<palo>.png) -- ningún icono nuevo hace falta
+    // para una decoración de este tipo.
     // Rangos fijos por decoración (2026-10-01, "elegir palo") -- la
     // identidad de la mano es la secuencia de rangos, no el palo.
     // "mano_real"/"escalera_diamantes" eligen palo al equiparse
@@ -1244,20 +1143,17 @@ Item {
                 required property var modelData
                 required property int index
                 readonly property real radio: marcoMetalico.width / 2 * 0.98
-                // 26° entre cartas contiguas (mismo valor que el diseño
-                // original de mano_real), centrado en 0° -- para 5 cartas
-                // da exactamente ±52°/±26°/0° de antes; para cualquier
-                // otro N reparte igual de ancho por card.
+                // 26° entre cartas contiguas -- para 5 cartas da
+                // exactamente ±52°/±26°/0°; para cualquier otro N reparte
+                // igual de ancho por carta.
                 readonly property real angulo: (index - (coronaDeCartas.composicion.length - 1) / 2) * 26
                 readonly property real anguloRad: angulo * Math.PI / 180
                 readonly property string codigoCarta: "carta_" + modelData.r + "_" + modelData.s
-                // Este Item ES el naipe, exactamente: el respaldo de
-                // color se sale un poco de él (margen NEGATIVO abajo) y
-                // la Image se pone más grande que él para compensar el
-                // margen transparente del PNG. Antes era al revés -- el
-                // Item era el hueco, el respaldo cabía dentro y el naipe
-                // quedaba mucho más pequeño que el respaldo.
-                // Subido de 0.27 a 0.30 (pedido explícito 2026-09-09).
+                // Este Item ES el naipe: el respaldo de color se sale un
+                // poco de él (margen NEGATIVO) y la Image se pone más
+                // grande para compensar el margen transparente del PNG.
+                // Antes era al revés y el naipe quedaba mucho más pequeño
+                // que su respaldo. Subido de 0.27 a 0.30 (2026-09-09).
                 width: avatar.tamano * 0.30
                 height: width / avatar.aspectoCarta
                 x: radio * Math.sin(anguloRad) - width / 2
@@ -1269,11 +1165,8 @@ Item {
                 // Mismo respaldo de color por palo que decoLateralIzq/Der
                 // -- el icono real recorta el número/palo como agujero
                 // transparente, sin esto se ve vacío/invisible en tema
-                // claro (bug real reportado 2026-08-31). Ahora SÍ usa
-                // avatar.colorPaloCarta() de verdad (antes, con los
-                // ficheros "card_X.png" viejos -- siempre picas fijo --
-                // no podía) -- importante para "cuatro_ases", que mezcla
-                // los 4 palos en la misma corona.
+                // claro. Importante para "cuatro_ases", que mezcla los 4
+                // palos en la misma corona.
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: -parent.width * 0.05

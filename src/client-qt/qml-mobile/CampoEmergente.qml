@@ -21,7 +21,7 @@ import QtQuick
 import PokerQuickMobile
 import QtQuick.Controls
 
-Popup {
+PopupRoyal {
     id: campoEmergente
     property string etiqueta: ""
     property bool soloNumerico: false
@@ -81,15 +81,9 @@ Popup {
     onClosed: {
         if (!_confirmando) cancelado();
         _confirmando = false;
-        if (EstadoOverlays.popupActivo === campoEmergente) EstadoOverlays.popupActivo = null;
+        
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorBorde
-    }
 
     contentItem: Column {
         spacing: 14 * Tema.escala
@@ -99,16 +93,13 @@ Popup {
             width: parent.width
             text: campoEmergente.etiqueta
             color: Tema.colorTextoTenue
-            font.pixelSize: 13 * Tema.escala
+            font.pixelSize: 15 * Tema.escala
         }
 
-        Rectangle {
+        MarcoHueco {
             width: parent.width
             height: 48 * Tema.escala
-            radius: 8 * Tema.escala
-            color: Tema.colorFondo
-            border.width: 1
-            border.color: Tema.colorBorde
+            radius: 9 * Tema.escala
 
             TextField {
                 id: campoTexto
@@ -167,13 +158,13 @@ Popup {
             spacing: 12 * Tema.escala
             BotonContorno {
                 width: (parent.width - parent.spacing) / 2
-                text: "Cancelar"
+                text: Idioma.t("boton_cancelar")
                 colorBorde: Tema.colorPeligro
                 onClicked: campoEmergente.close()
             }
             BotonRelleno {
                 width: (parent.width - parent.spacing) / 2
-                text: "Aceptar"
+                text: Idioma.t("boton_aceptar")
                 onClicked: campoEmergente.confirmar()
             }
         }

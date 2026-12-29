@@ -5,6 +5,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <thread>
 
 #include <QDir>
@@ -78,7 +79,7 @@ class LocalGameClient : public QObject {
   Q_PROPERTY(QVariantMap estadisticasCuenta READ estadisticasCuenta NOTIFY estadisticasCuentaCambiaron)
   Q_PROPERTY(QVariantMap loadoutMarco READ loadoutMarco NOTIFY loadoutMarcoCambiaron)
   Q_PROPERTY(QVariantMap perfilJugador READ perfilJugador NOTIFY perfilJugadorCambiaron)
-  // Paridad con NetworkClient::fotosCambios -- nunca cambia offline.
+  // Paridad con NetworkClient::fotosCambios. Aquí solo están las fotos de la cuenta propia.
   Q_PROPERTY(int fotosCambios READ fotosCambios NOTIFY fotoPerfilActualizada)
   // Paridad con NetworkClient::esEspectador -- offline no hay espectadores.
   Q_PROPERTY(bool esEspectador READ esEspectador NOTIFY esEspectadorCambio)
@@ -92,8 +93,14 @@ class LocalGameClient : public QObject {
     estadisticasCuenta_ = ajustes.value("offline/estadisticasCuenta").toMap();
     loadoutMarco_ = ajustes.value("offline/loadoutMarco").toMap();
     usernameCacheado_ = ajustes.value("offline/username").toString();
+    accountIdCacheado_ = ajustes.value("offline/accountId").toInt();
+    if (accountIdCacheado_ > 0) {
+      fotoPerfil_ = leerFoto("foto_perfil.b64");
+      fotoMesa_ = leerFoto("foto_mesa.b64");
+    }
     logrosCacheados_ = ajustes.value("offline/logros").toList();
     tiendaCacheada_ = ajustes.value("offline/tienda").toList();
+    temporadaCacheada_ = ajustes.value("offline/temporada").toMap();
     xpOfflinePendiente_ = ajustes.value("offline/xpPendiente").toInt();
     ganoPartidaPendienteOffline_ = ajustes.value("offline/ganoPartidaPendiente").toBool();
     logrosPendientesOffline_ = ajustes.value("offline/logrosPendientes").toStringList();
@@ -106,9 +113,7 @@ class LocalGameClient : public QObject {
     }
   }
 
-  ~LocalGameClient() override {
-    if (hiloMotor_.joinable()) hiloMotor_.join();
-  }
+  ~LocalGameClient() override { cerrarMotor(); }
 
   int plazoVotoMs() const { return 0; }
   int manosDisputadasFinal() const { return manosDisputadasFinal_; }
@@ -250,15 +255,41 @@ class LocalGameClient : public QObject {
   /// de mandar el servidor -- lo llama ModoJuegoCoordinador, igual que
   /// cachearIdentidad().
   void cachearLogros(const QVariantList& logros) {
-    if (logros.isEmpty()) return;
+    if (logros.isEmpty() || logros == logrosCacheados_) return;
     logrosCacheados_ = logros;
     QSettings().setValue("offline/logros", logrosCacheados_);
   }
+  /// La temporada en curso, solo para enseñarla nada más entrar (sin conexión no se usa).
+  void cachearTemporada(const QVariantMap& temporada) {
+    if (temporada.isEmpty() || temporada == temporadaCacheada_) return;
+    temporadaCacheada_ = temporada;
+    QSettings().setValue("offline/temporada", temporadaCacheada_);
+  }
+  const QVariantMap& temporadaCacheada() const { return temporadaCacheada_; }
+  const QVariantList& logrosCacheados() const { return logrosCacheados_; }
+  const QVariantList& tiendaCacheada() const { return tiendaCacheada_; }
   void cachearTienda(const QVariantList& tienda) {
-    if (tienda.isEmpty()) return;
+    if (tienda.isEmpty() || tienda == tiendaCacheada_) return;
     tiendaCacheada_ = tienda;
     QSettings().setValue("offline/tienda", tiendaCacheada_);
   }
+
+  /// Las fotos de la cuenta propia (base64), para que tu avatar y tu tapete con foto se vean también
+  /// en las partidas locales, con conexión o sin ella. Van a fichero y no a QSettings: la de la mesa
+  /// puede pasar de 1 MB. Vacía = esa cuenta no tiene foto.
+  void cachearFotos(int accountId, const QString& perfil, const QString& mesa) {
+    if (accountId <= 0) return;
+    if (accountId != accountIdCacheado_) {
+      accountIdCacheado_ = accountId;
+      QSettings().setValue("offline/accountId", accountId);
+    }
+    const bool cambioPerfil = guardarFoto("foto_perfil.b64", fotoPerfil_, perfil);
+    const bool cambioMesa = guardarFoto("foto_mesa.b64", fotoMesa_, mesa);
+    if (!cambioPerfil && !cambioMesa) return;
+    ++fotosCambios_;
+    emit fotoPerfilActualizada(accountId);
+  }
+  int accountIdCacheado() const { return accountIdCacheado_; }
 
   /// Borra la identidad cacheada de memoria (el borrado en disco lo hace
   /// ModoJuegoCoordinador, que es quien decide cuándo -- al cerrar sesión).
@@ -268,6 +299,9 @@ class LocalGameClient : public QObject {
     loadoutMarco_.clear();
     logrosCacheados_.clear();
     tiendaCacheada_.clear();
+    temporadaCacheada_.clear();
+    cachearFotos(accountIdCacheado_, QString(), QString());
+    accountIdCacheado_ = 0;
     emit estadisticasCuentaCambiaron();
     emit loadoutMarcoCambiaron();
   }
@@ -286,12 +320,12 @@ class LocalGameClient : public QObject {
       usernameCacheado_ = username;
       ajustes.setValue("offline/username", usernameCacheado_);
     }
-    if (!estadisticas.isEmpty()) {
+    if (!estadisticas.isEmpty() && estadisticas != estadisticasCuenta_) {
       estadisticasCuenta_ = estadisticas;
       ajustes.setValue("offline/estadisticasCuenta", estadisticasCuenta_);
       emit estadisticasCuentaCambiaron();
     }
-    if (!loadout.isEmpty()) {
+    if (!loadout.isEmpty() && loadout != loadoutMarco_) {
       loadoutMarco_ = loadout;
       ajustes.setValue("offline/loadoutMarco", loadoutMarco_);
       emit loadoutMarcoCambiaron();
@@ -315,7 +349,7 @@ class LocalGameClient : public QObject {
     // Si una partida anterior de este mismo LocalGameClient no se ha
     // limpiado todavía, esperar a que termine antes de arrancar la nueva
     // -- ver el comentario de la clase sobre esta simplificación.
-    if (hiloMotor_.joinable()) hiloMotor_.join();
+    cerrarMotor();
     // Una partida NUEVA nunca hereda el "reto activo" de una sesión anterior (ver
     // continuarReto()/conectarSenales()) -- solo continuarReto() lo vuelve a fijar.
     archivoRetoActivo_.clear();
@@ -354,6 +388,7 @@ class LocalGameClient : public QObject {
     retoEnCurso_.clear();
     if (!archivoReto.isEmpty()) QFile::remove(archivoReto);
 
+    partidaActiva_.store(true);
     hiloMotor_ = std::thread([this, jugadores, numManos, ciegaGrande, reglas, saldo, archivoReto,
                               obs = std::move(observadorOwned)]() mutable {
       TexasHoldem partida(jugadores, numManos, ciegaGrande, /*supervisor=*/false, reglas);
@@ -362,16 +397,19 @@ class LocalGameClient : public QObject {
       if (!archivoReto.isEmpty()) partida.setArchivoOrigen(archivoReto.toStdString());
       obs->setJugadoresPartida(&partida.jugadoresMutable());
       partida.setObserver(std::move(obs));
-      partida.iniciarPartida();
+      try {
+        partida.iniciarPartida();
+      } catch (const LocalGameObserver::PartidaCancelada&) {
+        // La app se cierra (o se empieza otra partida) con esta a medias.
+      }
       // Al volver aquí, iniciarPartida() ya llamó onFinPartida()/
       // onFinPartidaLimiteManos() (o el humano abandonó/guardó, ver
       // onMenuFinDeMano()) -- la partida (y con ella, su LocalGameObserver
       // poseído vía unique_ptr) están a punto de destruirse al salir de
-      // este scope. partidaActiva_ se limpia DESPUÉS de que eso ya haya
-      // pasado del todo.
-      partidaActiva_.store(false);
+      // este scope. Se avisa ANTES de esa destrucción: cerrarMotor() solo
+      // puede tocar observador_ mientras siga vivo.
+      marcarMotorTerminado();
     });
-    partidaActiva_.store(true);
 
     // Mismo campo/orden que NetworkClient (ver su dispatcher, evento
     // PARTIDA_INICIADA) -- es lo que hace que Main.qml haga
@@ -413,6 +451,10 @@ class LocalGameClient : public QObject {
   Q_INVOKABLE void iniciarSesion(const QString&, quint16, QString, QString) {}
   Q_INVOKABLE void iniciarSesionConToken(const QString&, quint16, QString) {}
   Q_INVOKABLE void registrar(const QString&, quint16, QString, QString) {}
+  Q_INVOKABLE void recuperarPassword(const QString&, quint16, QString, QString, QString) {}
+  Q_INVOKABLE void crearCodigoRecuperacion(const QString&, quint16, QString, QString) {}
+  Q_INVOKABLE void adminCodigoRecuperacion(const QString&, quint16, QString, QString) {}
+  Q_INVOKABLE void olvidarSesion() {}
   Q_INVOKABLE void cerrarSesion(const QString&, quint16, QString) {}
   Q_INVOKABLE void cambiarNombreUsuario(const QString&, quint16, QString, QString) {}
   Q_INVOKABLE void cambiarPassword(const QString&, quint16, QString, QString, QString) {}
@@ -440,21 +482,28 @@ class LocalGameClient : public QObject {
   Q_INVOKABLE void reclamarLogro(const QString&, quint16, QString, QString) {}
   // Ranking / social / perfiles ajenos
   Q_INVOKABLE void consultarRanking(const QString&, quint16) {}
+  Q_INVOKABLE void consultarTemporada(const QString&, quint16, QString) {}
+  Q_INVOKABLE void marcarTemporadaVista(const QString&, quint16, QString, int) {}
+  Q_INVOKABLE void reclamarRetoTemporada(const QString&, quint16, QString, QString) {}
   Q_INVOKABLE void consultarPerfilJugador(const QString&, quint16, int) {}
   Q_INVOKABLE void unirseComoEspectador(const QString&, quint16, QString, QString) {}
   // Foto de avatar -- exige servidor real (moderación bloqueante), sin
   // equivalente offline. Mismos invokables que NetworkClient, sin efecto.
   Q_INVOKABLE void consultarFotoPerfil(const QString&, quint16, int) {}
-  int fotosCambios() const { return 0; }
+  int fotosCambios() const { return fotosCambios_; }
   bool esEspectador() const { return false; }
-  Q_INVOKABLE QString fotoBase64Cacheada(int) const { return QString(); }
+  Q_INVOKABLE QString fotoBase64Cacheada(int accountId) const {
+    return accountId > 0 && accountId == accountIdCacheado_ ? fotoPerfil_ : QString();
+  }
   Q_INVOKABLE QString fotoHashCacheada(int) const { return QString(); }
   Q_INVOKABLE void subirFotoPerfil(const QString&, quint16, QString, QString) {}
   Q_INVOKABLE void pedirFotoSiFalta(int) {}
   // Foto de mesa (tapete) -- igual que la de avatar, solo API-parity.
   Q_INVOKABLE void consultarFotoMesa(const QString&, quint16, int) {}
   Q_INVOKABLE void pedirFotoMesaSiFalta(int) {}
-  Q_INVOKABLE QString fotoMesaBase64Cacheada(int) const { return QString(); }
+  Q_INVOKABLE QString fotoMesaBase64Cacheada(int accountId) const {
+    return accountId > 0 && accountId == accountIdCacheado_ ? fotoMesa_ : QString();
+  }
   Q_INVOKABLE QString fotoMesaHashCacheada(int) const { return QString(); }
   Q_INVOKABLE void subirFotoMesa(const QString&, quint16, QString, QString, int) {}
   Q_INVOKABLE void listarFotosMesa(const QString&, quint16, QString) {}
@@ -716,13 +765,21 @@ class LocalGameClient : public QObject {
   void conexionComprobada(bool conectado);
   void loginOk(int accountId, QString username, QString token);
   void loginError(QString mensaje);
-  void registroOk(int accountId, QString username, QString token);
+  void registroOk(int accountId, QString username, QString token, QString codigo);
+  void recuperacionOk(int accountId, QString username, QString token, QString codigo);
+  void codigoRecuperacionCreado(QString codigo);
+  void codigoRecuperacionError(QString mensaje);
+  void sesionCerrada();
+  void adminCodigoRespuesta(bool ok, QString username, QString resultado);
   void registroError(QString mensaje);
   void logoutOk();
   void sesionInvalida(QString mensaje);
   void logroReclamado(QString codigo);
   void logroReclamarError(QString mensaje);
   void solicitudAmistadRecibida(int fromAccountId, QString fromUsername);
+  void amigoEstadoCambio(int accountId, QString estado);
+  void perfilCambiado(int accountId);
+  void presenciaAbierta();
   // Paridad con NetworkClient: el QML escucha estas tres a través de "redcliente", que
   // durante una partida local ES este objeto. Sin declararlas, QML avisaba
   // ("Detected function ... but no signal of the target matches") en cada arranque de
@@ -758,7 +815,11 @@ class LocalGameClient : public QObject {
   void guardadaBorrada(QString mensaje);
   void hostCambiado(QString host);
   void esperandoEleccionManos(QString mensaje, QString host);
-  void rankingActualizado(QString rankingCsv, QString acabadosCsv);
+  void rankingActualizado(QString rankingCsv, QString acabadosCsv, QString temporadaCsv);
+  void temporadaCambio();
+  void retoTemporadaReclamado(QString codigo, int treboles);
+  void retoTemporadaError(QString codigo, QString mensaje);
+  void adminTemporadaRespuesta(bool ok, QString mensaje);
   void estadisticasExportadas(QString archivo);
   void estadisticasExportadasError(QString mensaje);
   void objetoComprado(QString codigo);
@@ -817,6 +878,26 @@ class LocalGameClient : public QObject {
       return r;
     }();
     return ruta;
+  }
+
+  /// Las fotos de la cuenta van al lado de "partidas/", no dentro.
+  QString rutaFoto(const QString& nombre) const {
+    return QDir::cleanPath(carpetaGuardadoLocal() + "/../" + nombre);
+  }
+  QString leerFoto(const QString& nombre) const {
+    QFile f(rutaFoto(nombre));
+    return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()) : QString();
+  }
+  /// @return true si @p nueva es distinta de lo que había en @p actual.
+  bool guardarFoto(const QString& nombre, QString& actual, const QString& nueva) {
+    if (actual == nueva) return false;
+    actual = nueva;
+    if (nueva.isEmpty()) {
+      QFile::remove(rutaFoto(nombre));
+    } else if (QFile f(rutaFoto(nombre)); f.open(QIODevice::WriteOnly)) {
+      f.write(nueva.toLatin1());
+    }
+    return true;
   }
 
   /// Ruta absoluta de un guardado local a partir de su nombre de fichero.
@@ -887,7 +968,7 @@ class LocalGameClient : public QObject {
    */
   void arrancarPartida(const PartidaSnapshot& snap, const QString& rutaOrigen,
                        bool preguntarExtension = true, int saldoInicialForzado = 0) {
-    if (hiloMotor_.joinable()) hiloMotor_.join();
+    cerrarMotor();
 
     auto observadorOwned = std::make_unique<LocalGameObserver>();
     observador_ = observadorOwned.get();
@@ -932,6 +1013,7 @@ class LocalGameClient : public QObject {
     for (const auto& js : snap.jugadores) saldoInicial = std::max(saldoInicial, js.saldo);
     if (saldoInicialForzado > 0) saldoInicial = saldoInicialForzado;
 
+    partidaActiva_.store(true);
     hiloMotor_ = std::thread([this, jugadores, snap, rutaOrigen, saldoInicial,
                               obs = std::move(observadorOwned)]() mutable {
       TexasHoldem partida(jugadores, snap.objetivoManos, snap.ciegaGrande, snap.supervisor,
@@ -946,10 +1028,13 @@ class LocalGameClient : public QObject {
       partida.setRecompraron(snap.recompraron);
       obs->setJugadoresPartida(&partida.jugadoresMutable());
       partida.setObserver(std::move(obs));
-      partida.iniciarPartida();
-      partidaActiva_.store(false);
+      try {
+        partida.iniciarPartida();
+      } catch (const LocalGameObserver::PartidaCancelada&) {
+        // Ver iniciarPartidaLocal().
+      }
+      marcarMotorTerminado();
     });
-    partidaActiva_.store(true);
 
     emit partidaIniciada(snap.objetivoManos, static_cast<int>(snap.reglas.tipoLimite),
                          snap.reglas.permitirRecompra, /*rellenarConBots=*/false,
@@ -1059,6 +1144,24 @@ class LocalGameClient : public QObject {
             });
   }
 
+  /// Deja el hilo de motor terminado, esté donde esté: si la partida sigue
+  /// viva la cancela antes de esperar (ver LocalGameObserver::cancelar()). El
+  /// mutex garantiza que observador_ no se destruye mientras se usa.
+  void cerrarMotor() {
+    {
+      std::lock_guard<std::mutex> lock(mutexMotor_);
+      if (partidaActiva_.load() && observador_) observador_->cancelar();
+    }
+    if (hiloMotor_.joinable()) hiloMotor_.join();
+  }
+
+  /// Última cosa que hace el hilo de motor antes de destruir su partida.
+  void marcarMotorTerminado() {
+    std::lock_guard<std::mutex> lock(mutexMotor_);
+    partidaActiva_.store(false);
+  }
+
+  std::mutex mutexMotor_;
   std::thread hiloMotor_;
   /// No poseído -- la propiedad real es de Partida (ver setObserver() en
   /// iniciarPartidaLocal()). Válido solo mientras hiloMotor_ sigue vivo;
@@ -1079,8 +1182,12 @@ class LocalGameClient : public QObject {
   /// que el resto de ajustes del cliente (los fija main.cpp).
   QVariantMap estadisticasCuenta_;
   QVariantMap loadoutMarco_;
+  QVariantMap temporadaCacheada_;
   QVariantList logrosCacheados_;
   QVariantList tiendaCacheada_;
+  int accountIdCacheado_ = 0;
+  QString fotoPerfil_, fotoMesa_;  ///< base64, ver cachearFotos().
+  int fotosCambios_ = 0;
   QString usernameCacheado_;
   int xpOfflinePendiente_ = 0;
   bool acumularXpOffline_ = false;

@@ -44,7 +44,7 @@ Item {
         jugadores.clear();
         for (var i = 0; i < n; i++) {
             jugadores.append({
-                nombre: escena.nombres[i], saldo: "1000", apuesta: "0", partidasGanadas: 0,
+                nombre: escena.nombres[i], saldo: "1000", apuesta: "0", partidasGanadas: 0, accountId: 0,
                 tieneMarcoBasico: false, textura: "", efecto: "", decoracionLateral1: "",
                 decoracionLateral2: "", decoracionSuperior: "", acabadoLateral1: "",
                 acabadoLateral2: "", acabadoSuperior: "", reversoCarta: escena.reverso

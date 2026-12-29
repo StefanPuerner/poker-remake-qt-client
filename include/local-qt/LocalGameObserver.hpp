@@ -61,6 +61,12 @@
 class LocalGameObserver : public QObject, public IGameObserver {
   Q_OBJECT
  public:
+  /// Lo que sale del motor cuando la aplicación se cierra a mitad de partida
+  /// (ver cancelar()). A propósito NO deriva de std::exception: Partida tiene
+  /// varios catch (std::exception) alrededor de llamadas al observer, y este
+  /// aviso tiene que llegar hasta el hilo de motor sin que nadie lo absorba.
+  struct PartidaCancelada {};
+
   explicit LocalGameObserver(QObject* parent = nullptr) : QObject(parent) {}
 
   /// Nombre del único humano posible en esta partida -- necesario para
@@ -106,7 +112,8 @@ class LocalGameObserver : public QObject, public IGameObserver {
     std::unique_lock<std::mutex> lock(mutexAccion_);
     bool llego = cvAccion_.wait_for(
         lock, std::chrono::milliseconds(TURNO_TIMEOUT_MS + 2'000),
-        [this] { return accionPendiente_.has_value(); });
+        [this] { return accionPendiente_.has_value() || cancelada_.load(); });
+    if (!accionPendiente_.has_value()) salirSiCancelada();
     if (!llego) {
       TipoAccion autoAccion =
           (aPagarParaIgualar == 0) ? TipoAccion::CHECK : TipoAccion::FOLD;
@@ -115,6 +122,26 @@ class LocalGameObserver : public QObject, public IGameObserver {
     Accion a = *accionPendiente_;
     accionPendiente_.reset();
     return a;
+  }
+
+  /// Llamado por LocalGameClient (hilo GUI) para sacar al motor de donde esté
+  /// esperando, sin decidir nada por el jugador: la partida se corta con
+  /// PartidaCancelada, así que no cuenta como abandono, ni como final, ni toca
+  /// el guardado del que viniera. Sin esto, cerrar la ventana en tu turno
+  /// dejaba el proceso vivo para siempre: el destructor esperaba al motor y el
+  /// motor esperaba una jugada que ya no podía llegar (visto 2026-12-28).
+  void cancelar() {
+    // Con cada mutex tomado al avisar: si no, el aviso puede caer justo entre
+    // que el motor comprueba la condición y se duerme, y se pierde.
+    cancelada_.store(true);
+    { std::lock_guard<std::mutex> lock(mutexAccion_); }
+    cvAccion_.notify_all();
+    { std::lock_guard<std::mutex> lock(mutexMenu_); }
+    cvMenu_.notify_all();
+    { std::lock_guard<std::mutex> lock(mutexExtension_); }
+    cvExtension_.notify_all();
+    { std::lock_guard<std::mutex> lock(mutexPausa_); }
+    cvPausa_.notify_all();
   }
 
   /// Llamado por LocalGameClient::enviarAccion() (hilo GUI) -- entrega la
@@ -189,7 +216,9 @@ class LocalGameObserver : public QObject, public IGameObserver {
   // IGameObserver::onPausaAnimacionMesa().
   void onPausaAnimacionMesa(int ms) override {
     if (ms <= 0 || !pausasActivas_.load()) return;
-    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    std::unique_lock<std::mutex> lock(mutexPausa_);
+    cvPausa_.wait_for(lock, std::chrono::milliseconds(ms), [this] { return cancelada_.load(); });
+    salirSiCancelada();
   }
   /// Las pausas existen para que se vean las animaciones de la mesa. Con las animaciones
   /// desactivadas en Ajustes (o en una prueba automática) no hay nada que esperar.
@@ -262,6 +291,7 @@ class LocalGameObserver : public QObject, public IGameObserver {
   // ── Acciones ───────────────────────────────────────────────────────────────
 
   void onAccionJugador(const std::string& nombre, TipoAccion accion, int cantidad) override {
+    salirSiCancelada();  // también entre bots, sin esperar a que te toque a ti
     QString accionStr = QString::fromStdString(net::ser::accionToStr(accion));
     QString linea = ": " + accionStr;
     if (cantidad > 0) linea += " " + QString::number(cantidad);
@@ -458,7 +488,8 @@ class LocalGameObserver : public QObject, public IGameObserver {
     cerrarXpDeLaMano();
     emit esperandoVoto("aviso_esperar_voto");
     std::unique_lock<std::mutex> lock(mutexMenu_);
-    cvMenu_.wait(lock, [this] { return decisionMenuPendiente_.has_value(); });
+    cvMenu_.wait(lock, [this] { return decisionMenuPendiente_.has_value() || cancelada_.load(); });
+    if (!decisionMenuPendiente_.has_value()) salirSiCancelada();
     int opcion = *decisionMenuPendiente_;
     decisionMenuPendiente_.reset();
     if (opcion == 1) emit votoConfirmado();
@@ -482,14 +513,16 @@ class LocalGameObserver : public QObject, public IGameObserver {
     emit esperandoVotoExtension("aviso_esperar_voto_extension_offline");
     {
       std::unique_lock<std::mutex> lock(mutexExtension_);
-      cvExtension_.wait(lock, [this] { return quiereExtenderPendiente_.has_value(); });
+      cvExtension_.wait(lock, [this] { return quiereExtenderPendiente_.has_value() || cancelada_.load(); });
+      if (!quiereExtenderPendiente_.has_value()) salirSiCancelada();
       bool siExtender = *quiereExtenderPendiente_;
       quiereExtenderPendiente_.reset();
       if (!siExtender) return 0;
     }
     emit elegirManosExtraPedido("aviso_elegir_manos_extra_offline");
     std::unique_lock<std::mutex> lock(mutexExtension_);
-    cvExtension_.wait(lock, [this] { return manosExtraPendiente_.has_value(); });
+    cvExtension_.wait(lock, [this] { return manosExtraPendiente_.has_value() || cancelada_.load(); });
+    if (!manosExtraPendiente_.has_value()) salirSiCancelada();
     int manos = *manosExtraPendiente_;
     manosExtraPendiente_.reset();
     return manos;
@@ -658,7 +691,7 @@ class LocalGameObserver : public QObject, public IGameObserver {
       // redcliente.loadoutMarco.reversoCarta, no desde este campo por
       // asiento (ver Mesa.qml::reversoActivo()).
       datos.push_back({p->getNombre(), p->getSaldo(), p->getApuestaAcumuladaMano(),
-                       0, false, "", "", "", "", "", "", "", "", "", 0, ""});
+                       0, false, "", "", "", "", "", "", "", "", "", 0, "", ""});
     }
     int boteTotal = 0;
     for (int b : botes) boteTotal += b;
@@ -796,6 +829,15 @@ class LocalGameObserver : public QObject, public IGameObserver {
   std::vector<Carta> jugadorHumanoCartas_;
   std::vector<JugadorSaliente> jugadoresSalientes_;
   std::vector<Player*>* jugadoresPartidaParaGuardar_ = nullptr;  ///< No poseído, ver setJugadoresPartida().
+
+  /// Corta el hilo de motor si alguien llamó a cancelar(). Solo desde él.
+  void salirSiCancelada() const {
+    if (cancelada_.load()) throw PartidaCancelada{};
+  }
+
+  std::atomic<bool> cancelada_{false};
+  std::mutex mutexPausa_;
+  std::condition_variable cvPausa_;
 
   std::mutex mutexAccion_;
   std::condition_variable cvAccion_;

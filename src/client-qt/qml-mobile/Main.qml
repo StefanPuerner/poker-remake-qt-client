@@ -44,13 +44,13 @@ ApplicationWindow {
     // basta con ser "el primer hijo" para garantizar quedar debajo de
     // todo.
     Item {
-        id: capturaFocoFondoMovil
+        id: capturaFocoFondo
         anchors.fill: parent
         z: -1000
         focus: true
         MouseArea {
             anchors.fill: parent
-            onClicked: capturaFocoFondoMovil.forceActiveFocus()
+            onClicked: capturaFocoFondo.forceActiveFocus()
         }
     }
 
@@ -71,34 +71,43 @@ ApplicationWindow {
     // fuente del sistema", así que la app entera usaba una fuente distinta
     // a la pensada sin ningún aviso).
     FontLoader {
-        id: cargadorFuenteEleganteMovil
+        id: cargadorFuenteElegante
         source: "qrc:/qt/qml/PokerQuickMobile/assets/fonts/EBGaramond.ttf"
     }
-    Binding { target: Tema; property: "fuenteElegante"; value: cargadorFuenteEleganteMovil.name }
+    Binding { target: Tema; property: "fuenteElegante"; value: cargadorFuenteElegante.name }
 
     // ── Navegación + gesto de atrás (Parte 7 del plan, punto 3) ─────────────
-    // Mismo modelo de pantalla plana que escritorio. "mapaAtras" es el
-    // mismo destino que ya usan los botones "Cancelar"/"Salir" de
-    // escritorio -- las 6 pantallas "hub" con riel (Salas/Ranking/Torneos/
-    // Social/Tienda/Cuenta) van a Inicio (pedido explícito 2026-08-28:
-    // antes solo Salas tenía salida por gesto de atrás, las otras se
-    // tragaban el back sin hacer nada; "Tienda"/"Cuenta" llegaron después
-    // -- Fases M1/M2 del port de progresión -- y se quedaron fuera de
-    // este mapa por descuido, bug real reportado 2026-09-02: "no funciona
-    // en las secciones nuevas"), CrearSala→Salas, Fin→Salas. Lobby/Partida
-    // quedan fuera a propósito: abandonar una partida en curso pasa por
-    // el overlay de voto, no por un back que se salte esa confirmación.
+    // Pantalla plana: "pantalla" dice cuál se ve. La Portada es el centro; todas las
+    // páginas vuelven a ella. Desde la Portada solo se vuelve a Inicio (elegir cómo
+    // entrar) de invitado o sin conexión: con cuenta no hay nada que elegir.
+    // Lobby y Partida quedan fuera a propósito: abandonar pide confirmación.
     property string pantalla: "Inicio"
     readonly property var mapaAtras: ({
-        "Salas": "Inicio",
-        "Ranking": "Inicio",
-        "Torneos": "Inicio",
-        "Social": "Inicio",
-        "Tienda": "Inicio",
-        "Cuenta": "Inicio",
-        "CrearSala": "Salas",
-        "Fin": "Salas"
+        "Login": "Inicio",
+        "Registro": "Inicio",
+        "Recuperar": "Login",
+        "Codigo": "Portada",
+        "Salas": "Portada",
+        "Ranking": "Portada",
+        "Torneos": "Portada",
+        "Social": "Portada",
+        "Tienda": "Portada",
+        "Cuenta": "Portada",
+        "CrearSala": "Portada",
+        "Temporada": "Portada",
+        "Fin": "Portada"
     })
+    function atras() {
+        if (pantalla === "Portada") { if (tokenSesion === "") pantalla = "Inicio"; return tokenSesion === ""; }
+        if (pantalla === "Salas" && viendoGuardadas && !sesionOffline) { viendoGuardadas = false; return true; }
+        if (pantalla === "CrearSala") { formularioSala.retroceder(); return true; }
+        if (mapaAtras[pantalla] === undefined) return false;
+        var destino = mapaAtras[pantalla];
+        // Login y Registro abiertos desde dentro (invitado que quiere cuenta).
+        if ((pantalla === "Login" || pantalla === "Registro") && nombreJugador !== "") destino = "Portada";
+        pantalla = destino;
+        return true;
+    }
     property bool ajustesAbiertos: false
     // Modo offline (Torneos > Solitario) -- ver el comentario gemelo en
     // qml/Main.qml (escritorio).
@@ -241,10 +250,94 @@ ApplicationWindow {
     ]
     // "El de hoy" es el ÚNICO jugable/reclamable -- ver el comentario gemelo en
     // qml/Main.qml, mismo cálculo determinista en los dos árboles.
-    function retoDiarioDeHoyIndice() {
-        var diaEpoca = Math.floor(Date.now() / 86400000);
+    function retoDiarioDeHoyIndice(mas) {
+        var diaEpoca = diaDeHoy + (mas || 0);
         return ((diaEpoca * 2654435761) % retosDiarios.length + retosDiarios.length) % retosDiarios.length;
     }
+    // Lo que pintan la Portada y la pantalla de Retos: los datos fijos de cada reto más
+    // en qué punto está. "retosGuardadosRev" y el CSV obligan a recalcularlo.
+    function conEstado(reto) {
+        var r = Object.assign({}, reto);
+        r.pendiente = retoGanadoPendiente(reto.codigo);
+        r.guardado = modoJuego.hayRetoGuardado(reto.codigo);
+        r.completado = retoLogroDesbloqueado(reto.codigo);
+        r.disponible = retoDisponible(reto.codigoPredecesor);
+        return r;
+    }
+    readonly property var escaleraRetos: (retosGuardadosRev, retosGanadosPendientesCsv, logrosModel.count, logrosRev, retosSolitario.map(conEstado))
+    // ── Temporadas (docs/plan-temporadas.md) ─────────────────────────────
+    // Copia de redcliente.temporada: durante un reto "redcliente" es el motor local, que no la
+    // tiene, y al volver tiene que seguir aquí. Vacía con un servidor anterior o sin conexión.
+    property var temporada: ({})
+    readonly property bool hayTemporada: temporada.tema !== undefined && !sesionOffline
+    /// Reloj en segundos para la cuenta atrás.
+    property real ahora: Date.now() / 1000
+    Timer {
+        interval: 30000
+        running: ventana.hayTemporada && ventana.pantalla !== "Partida"
+        repeat: true
+        onTriggered: {
+            ventana.ahora = Date.now() / 1000;
+            // Ha llegado la hora: el servidor la cierra en menos de 30 s y abre la siguiente.
+            if (ventana.ahora >= ventana.temporada.termina) ventana.pedirTemporada();
+        }
+    }
+    function pedirTemporada() {
+        ahora = Date.now() / 1000;
+        if (!sesionOffline && !modoOfflineActivo) redcliente.consultarTemporada(servidorHost, servidorPuerto, tokenSesion);
+    }
+    // Los cinco retos de la escalera de temporada: mismas partidas locales que retosSolitario,
+    // iguales en todos los temas. Los premios los pone el servidor (Temporadas.cpp).
+    readonly property var retosTemporada: {
+        if (!hayTemporada || !Temporadas.decoraciones[temporada.tema]) return [];
+        var tema = temporada.tema, base = "temporada_" + tema + "_", decos = Temporadas.decoraciones[tema];
+        var partidas = [
+            { numBots: 3, dificultadBots: 0, saldo: 400, numManos: 12, premio: "" },
+            { numBots: 1, dificultadBots: 1, saldo: 200, numManos: 200, premio: decos[4] },
+            { numBots: 5, dificultadBots: 1, saldo: 500, numManos: 200, premio: "t_" + tema + "_reverso" },
+            { numBots: 4, dificultadBots: 2, saldo: 300, numManos: 15, premio: decos[5] },
+            { numBots: 5, dificultadBots: 2, saldo: 1000, numManos: 200, premio: "t_" + tema + "_borde" }
+        ];
+        var guardados = retosGuardadosRev;  // obliga a recalcular al guardar o terminar uno
+        return partidas.map(function(p, i) {
+            var codigo = base + (i + 1), pendiente = retoGanadoPendiente(codigo), hecho = temporada.retos > i;
+            return Object.assign({ codigo: codigo, tema: tema, rareza: "", xp: 0, decoracionNombre: "",
+                nombre: Idioma.t("reto_temporada_" + (i + 1) + "_nombre"),
+                descripcion: Idioma.t("reto_temporada_" + (i + 1) + "_descripcion"),
+                treboles: i === 0 ? 150 : 0, pendiente: pendiente && !hecho, completado: hecho,
+                guardado: modoJuego.hayRetoGuardado(codigo),
+                disponible: i <= temporada.retos || retoGanadoPendiente(base + i) }, p);
+        });
+    }
+    function reclamarReto(codigo) {
+        if (codigo.indexOf("temporada_") === 0) redcliente.reclamarRetoTemporada(servidorHost, servidorPuerto, tokenSesion, codigo);
+        else redcliente.reclamarRecompensaReto(servidorHost, servidorPuerto, tokenSesion, codigo);
+    }
+    /// Se pone de golpe todo lo que da un puesto del podio.
+    function ponerseElPodio(tema, puesto) {
+        var base = "t_" + tema + "_";
+        var piezas = [["textura", "marco_" + puesto], ["titulo", "titulo_" + puesto], ["tapete", "campeon_" + puesto]];
+        if (puesto === 1) piezas.push(["efecto", "aura"]);
+        for (var i = 0; i < piezas.length; i++)
+            redcliente.equiparObjeto(servidorHost, servidorPuerto, tokenSesion, piezas[i][0], base + piezas[i][1]);
+    }
+    readonly property var retoDeHoy: (retosGuardadosRev, retosGanadosPendientesCsv, conEstado(retosDiarios[retoDiarioDeHoyIndice(0)]))
+    /// Cambia cuando llegan logros nuevos (un ListModel no avisa de sus valores).
+    property int logrosRev: 0
+    property string firmaLogros: ""
+    /// Día-época (UTC, como el servidor). Se pone al día al cambiar de pantalla: con la
+    /// app abierta de un día para otro, la racha y el reto tienen que cambiar.
+    property int diaDeHoy: Math.floor(Date.now() / 86400000)
+    readonly property bool retoDiarioCobrado: (redcliente.estadisticasCuenta.retoDiarioUltimoDia || 0) === diaDeHoy
+    readonly property bool rachaCobrada: (redcliente.estadisticasCuenta.rachaUltimoDia || 0) === diaDeHoy
+    /// Días cobrados de la semana en curso: 0 si se rompió o si la anterior se completó.
+    readonly property int rachaDias: {
+        var ultimo = redcliente.estadisticasCuenta.rachaUltimoDia || 0, dia = redcliente.estadisticasCuenta.rachaDiaActual || 0;
+        if (rachaCobrada) return dia;
+        return ultimo === diaDeHoy - 1 && dia < 7 ? dia : 0;
+    }
+    function cobrarRacha() { redcliente.reclamarRachaSemanal(servidorHost, servidorPuerto, tokenSesion); }
+    function cobrarRetoDeHoy() { redcliente.reclamarRetoDiario(servidorHost, servidorPuerto, tokenSesion, retoDeHoy.codigo); }
     // Arranca @p reto (una entrada de retosSolitario) -- comparte lo mismo
     // pulse tanto el botón "Jugar" como el enlace "Jugar de nuevo".
     function iniciarReto(reto, continuar) {
@@ -277,27 +370,73 @@ ApplicationWindow {
             reto.dificultadBots, /*permitirRecompra=*/false,
             /*preguntarExtension=*/false);
     }
+    // Herramienta de desarrollo (--llamar iniciarDemoSalas): abre Salas sin
+    // servidor, con salas y guardadas falsas -- ver el gemelo en qml/Main.qml.
+    // En este árbol es la ÚNICA validación real de la pantalla: aquí no hay
+    // cachegen que revise el QML (NO_CACHEGEN, ver cmake/ClientesQt.cmake).
+    function iniciarDemoSalas() {
+        ventana.entrarSinConexion(false);
+        ventana.pantalla = "Salas";
+        demoSalasDatos.start();
+    }
+    Timer {
+        id: demoSalasDatos
+        interval: 600
+        onTriggered: {
+            salasDisponibles.clear();
+            for (var i = 0; i < 4; i++) {
+                salasDisponibles.append({ id: "sala" + (i + 1), nombre: "Mesa de prueba " + (i + 1),
+                                          conectados: i, esperados: 4 });
+            }
+            guardadasDisponibles.clear();
+            // Los mismos campos que manda el servidor (ver onGuardadasActualizadas):
+            // el delegado los declara "required", así que faltar uno rompe la fila.
+            guardadasDisponibles.append({ archivo: "demo1.pok", humanos: 1, bots: 3, fecha: "2026-10-10 12:00" });
+            guardadasDisponibles.append({ archivo: "demo2.pok", humanos: 2, bots: 2, fecha: "2026-10-09 18:30" });
+            console.warn("SALAS salas=" + salasDisponibles.count
+                         + " guardadas=" + guardadasDisponibles.count);
+        }
+    }
     // Herramienta de desarrollo (--llamar iniciarDemoRetos): abre Retos > Diario sin
     // conexión, para comprobar el aspecto de las pestañas nuevas
     // (docs/plan-retos-diario-racha.md) sin servidor -- ver el gemelo en qml/Main.qml.
     function iniciarDemoRetos() {
         ventana.entrarSinConexion(false);
         ventana.pantalla = "Torneos";
-        Qt.callLater(function() { columnaRetosMovil.pestanaRetos = 1; });
     }
     function iniciarDemoRacha() {
         ventana.entrarSinConexion(false);
         ventana.pantalla = "Torneos";
-        Qt.callLater(function() { columnaRetosMovil.pestanaRetos = 2; });
     }
     // Herramientas de desarrollo (main-mobile.cpp: --demo-local, --demo-sin-voto): la partida local
     // se juega sola, para comprobar la mesa con eventos reales del motor sin servidor.
     property bool demoAuto: false
     property bool demoNoVota: false
+    property bool demoManual: false   // no juega por ti
+    property int demoBots: 3
+    // --fijar demoVestida=true: los bots llevan marcos y cosméticos variados, para
+    // ver la mesa con lo que compra la gente.
+    property bool demoVestida: false
+    function vestirDemo(filas) {
+        var trajes = [
+            [0, "trenzado", "", "gema_roja", "gema_roja", "corona_real", "reverso_carmesi"],
+            [3, "grabado", "pulso", "cinta_ondulada", "cinta_ondulada", "corona_laurel", "reverso_porcelana"],
+            [12, "facetado", "destello", "constelacion", "constelacion", "ojo_vigilante", "reverso_azul_real"],
+            [30, "canto_ficha", "onda", "pila_fichas", "pila_fichas", "corona_inicial", "reverso_obsidiana"],
+            [80, "", "", "colmillo", "colmillo", "palos_en_fila", "reverso_plata"],
+            [1, "", "", "", "", "", ""]
+        ];
+        for (var i = 0; i < filas.length; i++) {
+            var t = trajes[i % trajes.length];
+            filas[i].partidasGanadas = t[0]; filas[i].tieneMarcoBasico = true;
+            filas[i].textura = t[1]; filas[i].efecto = t[2]; filas[i].decoracionLateral1 = t[3];
+            filas[i].decoracionLateral2 = t[4]; filas[i].decoracionSuperior = t[5]; filas[i].reversoCarta = t[6];
+        }
+    }
     function iniciarDemoLocal() {
         ventana.entrarSinConexion(false);
         ventana.modoOfflineActivo = true;
-        redcliente.iniciarPartidaLocal(ventana.nombreJugador, 3, 30, 20, 500, 0, false, 0, 0, false, false);
+        redcliente.iniciarPartidaLocal(ventana.nombreJugador, ventana.demoBots, 30, 20, 500, 0, false, 0, 0, false, false);
     }
     // Herramienta de desarrollo (--llamar iniciarDemoAjustesSonido): abre el cajón de
     // Ajustes con el sonido activado y el popup nuevo, ver el comentario gemelo en
@@ -324,6 +463,7 @@ ApplicationWindow {
         target: redcliente
         enabled: ventana.demoAuto
         function onEsMiTurno(bote, igualar, miSaldo, miApuesta) {
+            if (ventana.demoManual) return;
             var aPagar = igualar - miApuesta;
             Qt.callLater(function() {
                 if (aPagar <= 0) redcliente.enviarAccion("CHECK", 0);
@@ -379,14 +519,94 @@ ApplicationWindow {
             ventana.configSonidos = ({});
         }
     }
+    // Vuelca el estado de los asientos en el modelo. Si se sientan los mismos en el
+    // mismo orden se cambian solo los campos distintos: con clear() + append() cada
+    // GAME_STATE destruía y volvía a crear los asientos, y cualquier animación en
+    // marcha (el saldo que corre, el aro del turno) se cortaba.
+    /// Con qué aspecto juega @p nombre, para enseñarlo fuera de la mesa (pantalla final).
+    function cosmeticosDe(nombre) {
+        for (var i = 0; i < jugadoresPartida.count; i++) {
+            var j = jugadoresPartida.get(i);
+            if (j.nombre !== nombre) continue;
+            return { accountId: j.accountId, marco: Tema.marcoPorPartidasGanadas(j.partidasGanadas, j.tieneMarcoBasico),
+                     textura: j.textura, efecto: j.efecto,
+                     decoracionLateral1: j.decoracionLateral1, decoracionLateral2: j.decoracionLateral2, decoracionSuperior: j.decoracionSuperior,
+                     acabadoLateral1: j.acabadoLateral1, acabadoLateral2: j.acabadoLateral2, acabadoSuperior: j.acabadoSuperior };
+        }
+        return {};
+    }
+    /// Nombres que se esperan en la sala y aún no están (al retomar una guardada).
+    readonly property var faltanPorLlegar: {
+        if (nombresEsperadosLobby === "" || listosActuales < 0) return [];
+        var estan = [];
+        for (var i = 0; i < jugadoresConectados.count; i++) estan.push(jugadoresConectados.get(i).nombre);
+        return nombresEsperadosLobby.split(",").map(function(n) { return n.trim(); }).filter(function(n) { return n !== "" && estan.indexOf(n) < 0; });
+    }
+    function ponerJugadores(filas) {
+        if (demoVestida) vestirDemo(filas);
+        var iguales = filas.length === jugadoresPartida.count;
+        for (var i = 0; iguales && i < filas.length; i++) iguales = jugadoresPartida.get(i).nombre === filas[i].nombre;
+        if (!iguales) {
+            jugadoresPartida.clear();
+            for (var k = 0; k < filas.length; k++) jugadoresPartida.append(filas[k]);
+            return;
+        }
+        for (var f = 0; f < filas.length; f++) {
+            var actual = jugadoresPartida.get(f);
+            for (var campo in filas[f])
+                if (actual[campo] !== filas[f][campo]) jugadoresPartida.setProperty(f, campo, filas[f][campo]);
+        }
+    }
+    // Lo que dice la primera línea de tu placa en la mesa.
+    readonly property string estadoPropio: tuTurno
+            ? Idioma.t("mesa_te_toca") + ", " + Math.ceil(fraccionTiempoRestante * timeoutMsActual / 1000) + " s"
+        : esperandoVotos ? Idioma.t("fin_esperando")
+        : retirados.indexOf(nombreJugador) >= 0 ? Idioma.t("mesa_retirado")
+        : turnoNombre !== "" ? Idioma.tf("mesa_juega", [turnoNombre])
+        : Idioma.t("mesa_tus_fichas")
+    function abandonarPartida() {
+        redcliente.abandonar();
+        ventana.votoAbierto = false;
+    }
+    // Ya votaste seguir y faltan los demás.
+    property bool esperandoVotos: false
+    // Herramienta de desarrollo (--llamar finDePrueba / lobbyDePrueba): esas pantallas con datos de muestra.
+    function finDePrueba() {
+        ganadorFinal = nombreJugador; saldoFinal = 3480; manosDisputadasFinal = 27; partidaGuardada = false; finPorLimite = false;
+        mejorManoFinal = "Full House"; mejorManoJugadorFinal = "Bot2";
+        eliminacionesFinal = [{ nombre: "Bot1", mano: "9" }, { nombre: nombreJugador, mano: "X" }, { nombre: "Bot2", mano: "27" }, { nombre: "Bot3", mano: "14" }, { nombre: "Bot4", mano: "21" }];
+        pantalla = "Fin";
+    }
+    function abrirDePrueba(cual) {
+        ({ chuleta: chuleta.open, sonidos: popupSonidos.abrir, invitar: popupInvitarAmigos.abrir, datos: popupDatosCuenta.open,
+           perfil: function() { popupPerfilJugador.abrir(2); }, salaLibre: function() { popupSala.abrir("1", "Mesa de Vera", 3, 6); },
+           banner: function() { bannerInvitacionSala.mostrar(2, "Vera", "1", "", "Mesa de los jueves"); },
+           version: function() { bannerVersionNueva.mostrar("0.16.0", ""); },
+           reconexion: function() { ventana.reconectandoAhora = true; ventana.segundosReconexion = 42; },
+           acabado: function() { popupAcabado.abrir("decoracion_superior", "corona_real", "oro"); },
+           lateral: function() { popupAcabado.abrirLateral("cinta_ondulada", "Cinta ondulada", "oro", true, false); },
+           palo: function() { popupPalo.abrir("tapete_palo", "Palo gigante", "S"); },
+           fichas: function() { popupColorFicha.abrir("fichas_orbitando", "Fichas orbitando", ""); },
+           tapete: function() { popupTapete.abrir("tapete", "tapete_palos", "Palos", "", false); },
+           foto: function() { popupFotoMesa.abrir("Mesa con foto", false, ventana.construirPresetsMesa()); } }[cual] || function() {})();
+    }
+    function lobbyDePrueba() {
+        jugadoresConectados.clear();
+        [nombreJugador, "Vera", "ElBarbas"].forEach(function(n) { jugadoresConectados.append({ nombre: n }); });
+        listosActuales = 3; esperadosActuales = 6; hostActual = nombreJugador; soyHost = true; codigoSalaPropia = "K7PX2"; salaIdPropia = "1";
+        chatActive = true;
+        mensajesChatSala.append({ autor: "Vera", mensaje: "¿Empezamos?", hora: "21:04" });
+        mensajesChatSala.append({ autor: nombreJugador, mensaje: "Esperamos a uno más", hora: "21:04" });
+        pantalla = "Lobby";
+    }
     // Herramientas de desarrollo (--llamar verHistorial / verChat): abren esa pestaña del cajón de la
     // partida (el chat con unos mensajes de muestra) para comprobar su aspecto sin servidor.
-    function verHistorial() { cajonPartidaMovil.pestanaActiva = "historial"; }
+    function verHistorial() { controlesPartida.abrirPanel("historial"); }
     function verChat() {
         mensajesChatPartida.append({ autor: "Bot1", mensaje: "Buena mano, suerte en la siguiente", hora: "21:04" });
         mensajesChatPartida.append({ autor: ventana.nombreJugador, mensaje: "gracias!", hora: "21:04" });
         mensajesChatPartida.append({ autor: "Bot2", mensaje: "Yo voy all-in a la próxima aunque no tenga nada, que quede claro", hora: "21:05" });
-        cajonPartidaMovil.pestanaActiva = "chat";
+        controlesPartida.abrirPanel("chat");
     }
     // Herramienta de desarrollo (--llamar diagnosticoSonidos): ¿se cargaron mezclas.json y los WAV?
     function diagnosticoSonidos() {
@@ -477,15 +697,134 @@ ApplicationWindow {
         redcliente.setAcumularXpOffline(usarCuenta);
         decisionInicioTomada = true;
         tokenSesion = "";
+        miAccountId = usarCuenta ? modoJuego.accountIdCacheado : 0;
         nombreJugador = usarCuenta ? modoJuego.usernameCacheado
                                    : Idioma.t("prefijo_invitado") + Math.floor(Math.random() * 100000);
         mensajeErrorConexion = "";
-        // Ver el comentario gemelo en qml/Main.qml: Torneos solo donde está
-        // habilitado (POKER_TORNEOS); si no, Salas.
-        pantalla = torneosHabilitados ? "Torneos" : "Salas";
+        pantalla = "Portada";
+    }
+
+    // Abre una página y pide lo que enseña: es la única puerta de entrada, así ninguna
+    // sale con los datos de la visita anterior. "Logros" es la pestaña de Cuenta.
+    function irA(nombre) {
+        if (nombre === "Logros") { irA("Cuenta"); pestanaCuentaActual = 2; return; }
+        ventana.pantalla = nombre;
+        if (nombre === "Salas") {
+            ventana.mensajeErrorConexion = "";
+            ventana.viendoGuardadas = ventana.sesionOffline;
+            redcliente.listarGuardadas(ventana.servidorHost, ventana.servidorPuerto);
+            if (!ventana.sesionOffline) redcliente.refrescarSalas(ventana.servidorHost, ventana.servidorPuerto);
+        }
+        if (nombre === "Ranking") {
+            // Elo por defecto al entrar (Fase M3 del port a móvil,
+            // 2026-09-01) -- mismo criterio que escritorio: mide
+            // habilidad, no dedicación, así que es la que de verdad
+            // importa, no la primera pestaña de la lista.
+            ventana.ordenRankingActual = 2;
+            redcliente.consultarRanking(ventana.servidorHost, ventana.servidorPuerto);
+            ventana.pedirTemporada();
+        }
+        if (nombre === "Social" && ventana.tokenSesion !== "") {
+            ventana.pestanaSocialActual = 0;
+            ventana.mensajeErrorSocial = "";
+            redcliente.listarAmigos(ventana.servidorHost, ventana.servidorPuerto);
+            // El resumen trae los avisos de no leídos: sin pedirlo al
+            // entrar se veían los de la última visita, aunque esos
+            // mensajes ya estuvieran leídos (visto 2026-09-10).
+            redcliente.listarResumenChats(ventana.servidorHost, ventana.servidorPuerto);
+        }
+        if (nombre === "Cuenta") {
+            // Fase M1 del port de progresión a móvil (2026-09-01, ver
+            // memoria qt_mobile_progression_port_plan) -- mismo
+            // criterio de reset-al-reentrar que Social en escritorio:
+            // siempre Perfil, no lo que se hubiera dejado a medias.
+            ventana.pestanaCuentaActual = 0;
+            ventana.mensajeErrorLogin = "";
+            if (ventana.tokenSesion !== "") {
+                redcliente.consultarEstadisticas(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+                redcliente.consultarTienda(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+                redcliente.consultarLoadout(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+                redcliente.consultarLogros(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+            }
+        }
+        if (nombre === "Temporada") {
+            ventana.pedirTemporada();
+            if (ventana.tokenSesion !== "") redcliente.consultarTienda(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+        }
+        if (nombre === "Torneos") {
+            ventana.mensajeTorneos = "";
+            ventana.pedirTemporada();
+            // Refresca logros por si se reclamó algo desde otro
+            // dispositivo -- ya se pidió al iniciar sesión
+            // (pedirDatosDeCuenta()), esto solo lo pone al día.
+            // Estadísticas también -- Retos > Racha (docs/plan-retos-diario-racha.md)
+            // pinta el calendario de 7 días y el contador semanal del reto diario a
+            // partir de ahí, y necesitan llegar frescos al entrar en la pantalla.
+            if (ventana.tokenSesion !== "") {
+                redcliente.consultarLogros(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+                redcliente.consultarEstadisticas(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+            }
+        }
+        if (nombre === "Tienda") {
+            // Fase M2 del port de progresión a móvil (2026-09-01, ver
+            // memoria qt_mobile_progression_port_plan) -- mismo
+            // criterio de reset-al-reentrar, port directo del bloque
+            // gemelo de escritorio.
+            ventana.pestanaTiendaActual = 0;
+            ventana.mensajeTienda = "";
+            ventana.busquedaTienda = "";
+            ventana.tiendaSoloMio = false;
+            if (ventana.tokenSesion !== "") {
+                redcliente.consultarEstadisticas(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+                redcliente.consultarTienda(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+                redcliente.consultarLoadout(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+            }
+        }
+    }
+    // Lo que enseña la Portada: partida guardada, salas con sitio, amigos y racha.
+    function pedirDatosDePortada() {
+        redcliente.listarGuardadas(servidorHost, servidorPuerto);
+        if (sesionOffline) return;
+        redcliente.refrescarSalas(servidorHost, servidorPuerto);
+        pedirTemporada();
+        if (tokenSesion === "") return;
+        redcliente.consultarEstadisticas(servidorHost, servidorPuerto, tokenSesion);
+        redcliente.listarAmigos(servidorHost, servidorPuerto);
+        redcliente.listarSolicitudesPendientes(servidorHost, servidorPuerto);
+    }
+    // Contra bots con servidor: una sala privada tuya que empieza sola en cuanto existe
+    // (ver onLobbyActualizado), así cuenta y se guarda como cualquier otra partida.
+    property bool salaConBots: false
+    property bool arrancarAlCrear: false
+    readonly property int salasConSitio: {
+        var n = 0;
+        for (var i = 0; i < salasDisponibles.count; i++) {
+            var sala = salasDisponibles.get(i);
+            if (sala.conectados < sala.esperados) n++;
+        }
+        return n;
+    }
+    property int amigosEnLinea: 0
+    // Un amigo entra, sale o se pone a jugar: se cambia su fila, sin rehacer la lista.
+    function ponerEstadoAmigo(accountId, estado) {
+        var listas = [modeloAmigos, modeloAmigosConChat];
+        for (var l = 0; l < listas.length; l++)
+            for (var i = 0; i < listas[l].count; i++)
+                if (listas[l].get(i).accountId === accountId) listas[l].setProperty(i, "estado", estado);
+        if (popupChatDirecto.accountId === accountId) popupChatDirecto.estado = estado;
+        contarAmigosEnLinea();
+    }
+    function contarAmigosEnLinea() {
+        var n = 0;
+        for (var i = 0; i < modeloAmigos.count; i++)
+            if (Idioma.enLinea(modeloAmigos.get(i).estado)) n++;
+        amigosEnLinea = n;
     }
 
     onPantallaChanged: {
+        diaDeHoy = Math.floor(Date.now() / 86400000);
+        if (pantalla === "Portada" || pantalla === "Fin") salaConBots = false;
+        if (pantalla === "Portada") pedirDatosDePortada();
         // De vuelta en Inicio, la identidad está otra vez por decidir. Sin
         // esto, tras una sesión sin conexión o de invitado, un login con
         // éxito se descartaba en silencio: onLoginOk ignora las respuestas
@@ -506,13 +845,6 @@ ApplicationWindow {
         if (ajustesAbiertos && ventana.tokenSesion !== "") {
             redcliente.consultarEstadisticas(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
         }
-        // Al cerrar: vuelve a la pestaña "Ajustes" y al principio del
-        // scroll -- mismo criterio que escritorio (ver Main.qml de qml/),
-        // estado inicial de verdad la próxima vez que se abra.
-        if (!ajustesAbiertos) {
-            ventana.pestanaAjustesActual = 0;
-            if (scrollAjustesMovil.contentItem) scrollAjustesMovil.contentItem.contentY = 0;
-        }
     }
 
     // Prioridad compartida por el gesto de atrás real (Android, vía
@@ -523,8 +855,8 @@ ApplicationWindow {
     function consumirAtras() {
         if (EstadoOverlays.popupActivo !== null) { EstadoOverlays.popupActivo.close(); return true; }
         if (ajustesAbiertos) { ajustesAbiertos = false; return true; }
-        if (mapaAtras[pantalla] !== undefined) { pantalla = mapaAtras[pantalla]; return true; }
-        return false; // Inicio, nada abierto: no hay nada que consumir
+        if (pantalla === "Partida" && controlesPartida.consumirAtras()) return true;
+        return atras(); // false en Inicio: no hay nada que consumir
     }
 
     // El botón/gesto de atrás de Android llega aquí como un cierre de
@@ -536,6 +868,8 @@ ApplicationWindow {
     // quedaría bloqueado como cualquier otro (bug real, ya visto: "Salir"
     // no hacía nada).
     property bool saliendoExplicitamente: false
+    /// Solo en la web: la pantalla completa la da el navegador (PaginaWeb.hpp).
+    readonly property var navegador: typeof paginaWeb !== "undefined" ? paginaWeb : null
     onClosing: (close) => {
         if (saliendoExplicitamente) { close.accepted = true; return; }
         consumirAtras();
@@ -559,7 +893,7 @@ ApplicationWindow {
     // el cliente de escritorio. Se guarda como entero normal y se
     // sincroniza a mano en los dos sentidos, justo debajo.
     Settings {
-        id: ajustesPersistentesMovil
+        id: ajustesPersistentes
         category: "PokerRemake"
         // Reemplaza al viejo "nombreGuardado" (nombre libre persistido) --
         // ahora la identidad la da la cuenta (o un nombre de invitado
@@ -586,9 +920,9 @@ ApplicationWindow {
     Component.onCompleted: {
         ventana.cargarConfigSonidos();
         modoJuego.setPausasAnimacion(ventana.nivelAnimaciones > 0);
-        Tema.temaActual = ajustesPersistentesMovil.temaGuardado;
-        Idioma.actual = ajustesPersistentesMovil.idiomaGuardado !== ""
-            ? ajustesPersistentesMovil.idiomaGuardado : Idioma.idiomaDelSistema();
+        Tema.temaActual = ajustesPersistentes.temaGuardado;
+        Idioma.actual = ajustesPersistentes.idiomaGuardado !== ""
+            ? ajustesPersistentes.idiomaGuardado : Idioma.idiomaDelSistema();
         // Reautenticación silenciosa: si hay un token guardado de una
         // sesión anterior, se intenta ANTES de que el usuario vea nada de
         // Inicio -- si el servidor lo acepta (onLoginOk), se entra directo
@@ -604,11 +938,11 @@ ApplicationWindow {
     }
     Connections {
         target: Tema
-        function onTemaActualChanged() { ajustesPersistentesMovil.temaGuardado = Tema.temaActual; }
+        function onTemaActualChanged() { ajustesPersistentes.temaGuardado = Tema.temaActual; }
     }
     Connections {
         target: Idioma
-        function onActualChanged() { ajustesPersistentesMovil.idiomaGuardado = Idioma.actual; }
+        function onActualChanged() { ajustesPersistentes.idiomaGuardado = Idioma.actual; }
     }
     Connections {
         target: versionChecker
@@ -625,29 +959,21 @@ ApplicationWindow {
     // pedía confirmación SIEMPRE, sin ajuste que lo controle). Mismo
     // criterio que escritorio: desactivado por defecto, sin persistir.
     property bool confirmarAllIn: false
-    // Cajón lateral: SOLO Ajustes desde 2026-09-01 (Fase M1 del port de
-    // progresión a móvil -- "Cuenta" se mudó a su propia pantalla en el
-    // riel, mismo criterio ya aprobado en escritorio 2026-08-31). El
-    // valor en sí ya no distingue nada (una sola pestaña), se deja para
-    // no romper los bindings que ya lo usan.
-    property int pestanaAjustesActual: 0
     // Pestaña activa de la pantalla Cuenta (riel): 0=Perfil, 1=Progreso,
     // 2=Logros, 3=Personalizar. Mismo criterio que escritorio.
     property int pestanaCuentaActual: 0
-    // Bug real reportado 2026-09-02: Perfil/Progreso/Logros comparten el
-    // MISMO ScrollView (scrollCuentaMovil) -- solo cambia qué Column
-    // interna es visible, la instancia nunca se destruye. Sin esto, si
-    // bajabas del todo en una pestaña y cambiabas a otra, esa otra se
-    // abría igual de bajada (contentY sobrevive al cambio de pestaña).
-    // "if (contentItem)" -- mismo guard que scrollAjustesMovil, la
-    // primera vez que corre este handler el ScrollView puede no tener
-    // contentItem todavía.
-    onPestanaCuentaActualChanged: {
-        if (scrollCuentaMovil.contentItem) scrollCuentaMovil.contentItem.contentY = 0;
-    }
-    // Pestaña activa de la pantalla Social: 0=Amigos, 1=Buscar jugadores,
-    // 2=Jugadores Recientes, 3=Solicitudes. Mismo criterio que escritorio.
+    // Pestaña de Amigos: 0 = amigos, 1 = añadir (buscar y recientes), 2 = solicitudes.
     property int pestanaSocialActual: 0
+    function abrirPestanaSocial(indice) {
+        pestanaSocialActual = indice;
+        mensajeErrorSocial = "";
+        if (indice === 0) {
+            redcliente.listarAmigos(servidorHost, servidorPuerto);
+            redcliente.listarResumenChats(servidorHost, servidorPuerto);
+        }
+        else if (indice === 1) redcliente.listarJugadoresRecientes(servidorHost, servidorPuerto);
+        else redcliente.listarSolicitudesPendientes(servidorHost, servidorPuerto);
+    }
 
     // ── Sesión / red ─────────────────────────────────────────────────────
     property string nombreJugador: ""
@@ -656,6 +982,7 @@ ApplicationWindow {
     property string tokenSesion: ""
     // Foto de avatar (2026-10-02) -- ver el comentario gemelo en el Main.qml de escritorio.
     property int miAccountId: 0
+    onTokenSesionChanged: if (tokenSesion === "") { miAccountId = 0; statsLeidas = false; statsCodigoDesde = -1; }
     property bool subiendoFotoPerfil: false
     property string errorFotoPerfil: ""
     // Evita una carrera real en dispositivo (no se ve en el PC de prueba,
@@ -682,22 +1009,29 @@ ApplicationWindow {
     // ellas o al reintentar, para no dejar visible el error de un intento
     // anterior.
     property string mensajeErrorLogin: ""
-    // cambiarNombreUsuario()/cambiarPassword() pueden fallar por el mismo
-    // motivo que un token caducado en iniciarSesionConToken() -- mismo
-    // mensaje exacto que manda AccountManager::resolverToken() al fallar
-    // (ver AccountManager.cpp). Sin esto, el usuario se quedaba con una
-    // sesión rota reintentando la misma acción sin que nada le dijera que
-    // el problema real es "vuelve a iniciar sesión".
-    function tratarErrorCuenta(mensaje) {
-        mensajeErrorLogin = mensaje;
-        if (mensaje.indexOf("Sesión caducada") === 0) {
-            tokenSesion = "";
-            nombreJugador = "";
-            decisionInicioTomada = false;
-            ajustesAbiertos = false;
-            pantalla = "Inicio";
-        }
+    // La sesión dejó de valer (se cambió la contraseña en otro sitio, por ejemplo): a volver a
+    // entrar, con el nombre ya puesto y diciendo por qué. En una mesa no se corta la partida:
+    // se mira otra vez al volver.
+    function sesionPerdida() {
+        if (tokenSesion === "" || pantalla === "Partida" || pantalla === "Lobby") return;
+        pantallaAcceso.usuario = nombreJugador;
+        redcliente.olvidarSesion();
+        tokenSesion = "";
+        nombreJugador = "";
+        decisionInicioTomada = false;
+        ajustesAbiertos = false;
+        popupDatosCuenta.close();
+        mensajeErrorLogin = "error_sesion_caducada";
+        pantalla = "Login";
     }
+    // Las peticiones de Cuenta (nombre, contraseña, código) también pueden toparse con eso.
+    function tratarErrorCuenta(mensaje) {
+        if (mensaje === "error_sesion_caducada") sesionPerdida();
+        else mensajeErrorLogin = mensaje;
+    }
+    // Recién dado, para enseñarlo una vez (pantalla "Codigo").
+    property string codigoRecuperacionNuevo: ""
+    function guardarImagen(imagen, nombre) { return (navegador || fotoHelper).guardarImagen(imagen, nombre); }
     property string servidorHost: SERVER_HOST_DEFAULT
     property int servidorPuerto: SERVER_PORT_DEFAULT
     // Estado de conectividad mostrado en Inicio -- mismo mecanismo que
@@ -718,25 +1052,13 @@ ApplicationWindow {
         triggeredOnStart: true
         onTriggered: redcliente.comprobarConexion(ventana.servidorHost, ventana.servidorPuerto)
     }
-    // Vigilante del socket de presencia -- bug real reportado 2026-09-30:
-    // "un amigo aparece/desaparece de conectado sin entrar a ninguna
-    // partida, solo estando en los menús". Causa: conectarPresencia() se
-    // llama solo en puntos concretos (login, error de sala...), NUNCA se
-    // reintenta sola si el socket se cae por su cuenta (NAT/router que
-    // tira una conexión inactiva, blip de red) -- NetworkClient se limita
-    // a poner presenciaConectada_ = false y ahí se queda, sin avisar a
-    // nadie ni reintentar, hasta el próximo evento que llame a
-    // conectarPresencia() explícitamente (que puede no llegar nunca si el
-    // jugador se queda quieto en la misma pantalla). Esta sonda cubre ese
-    // hueco: conectarPresencia() ya es un no-op si sigue conectada
-    // (ver su guarda interna), así que llamarla de más aquí es inofensivo.
-    // Mismo arreglo en escritorio (qml/Main.qml).
-    Timer {
-        interval: 20000
-        running: ventana.tokenSesion !== "" && ventana.pantalla !== "Partida" && !ventana.modoOfflineActivo
-        repeat: true
-        onTriggered: redcliente.conectarPresencia(ventana.servidorHost, ventana.servidorPuerto)
-    }
+    // Lo que ven los amigos que estás haciendo. En diferido: al terminar una partida cambian
+    // varias cosas seguidas y solo cuenta cómo quedan.
+    readonly property string actividad: pantalla !== "Partida" ? ""
+                                        : retoEnCurso !== "" ? "reto"
+                                        : modoOfflineActivo || salaConBots ? "bots" : "mesa"
+    onActividadChanged: Qt.callLater(contarActividad)
+    function contarActividad() { modoJuego.setActividad(actividad); }
     // Compartido entre Inicio y Salas — las dos pueden iniciar una conexión
     // (refrescarSalas/unirseASala/cargarPartidaGuardada) y un fallo puede
     // llegar estando en cualquiera de las dos.
@@ -761,40 +1083,25 @@ ApplicationWindow {
     property bool reconectandoAhora: false
     property int segundosReconexion: 0
     property bool viendoGuardadas: false
-    // Pestaña "Sala privada" del selector de Salas -- unirse por código
-    // (ver SelectorPildoras más abajo). Independiente de viendoGuardadas
-    // porque el selector ahora tiene 3 opciones, no un simple on/off.
-    property bool viendoPrivada: false
     // Deslizar-hacia-abajo-para-refrescar (pull-to-refresh) en las listas
     // de Salas/Guardadas -- puestas a true al soltar por debajo del
     // umbral, a false en cuanto llega la respuesta del servidor.
     property bool refrescandoSalas: false
+    property string _salasCsv: ""
+    /// Con la lista delante se mantiene al día sola: nadie adivina que hay que tirar de ella.
+    Timer {
+        interval: 6000
+        repeat: true
+        running: ventana.pantalla === "Salas" && !ventana.viendoGuardadas && !ventana.sesionOffline
+                 && Qt.application.state >= Qt.ApplicationInactive  // a la vista, aunque sin el foco
+        onTriggered: redcliente.refrescarSalas(ventana.servidorHost, ventana.servidorPuerto)
+    }
     property bool refrescandoGuardadas: false
-    // Qué archivo está renombrando el popup compartido campoRenombrarMovil
-    // (una sola instancia para toda la lista, igual que campoNombre).
+    // Qué archivo está renombrando el popup compartido campoRenombrar
+    // (una sola instancia para toda la lista).
     property string archivoARenombrar: ""
     ListModel { id: salasDisponibles }
     ListModel { id: guardadasDisponibles }
-    // Filas de hasta 3 salas cada una -- lo que de verdad pinta la lista
-    // de Salas (ver listaSalasMovil), reconstruida cada vez que cambia
-    // salasDisponibles (mismo patrón que modeloAmigosConChat). Necesario
-    // para poder seguir usando ListView (no GridView) como contenedor de
-    // scroll -- ver el comentario largo junto a listaSalasMovil.
-    ListModel { id: salasAgrupadasMovil }
-    function reconstruirSalasAgrupadas() {
-        salasAgrupadasMovil.clear();
-        var fila = [];
-        for (var i = 0; i < salasDisponibles.count; i++) {
-            var s = salasDisponibles.get(i);
-            fila.push({ id: s.id, conectados: s.conectados, esperados: s.esperados, nombre: s.nombre });
-            if (fila.length === 3) {
-                salasAgrupadasMovil.append({ salas: fila });
-                fila = [];
-            }
-        }
-        if (fila.length > 0) salasAgrupadasMovil.append({ salas: fila });
-    }
-
     // ── Ranking global -- mismo criterio que escritorio (ver Main.qml de
     // qml/): rankingCrudo sin ordenar, reordenarRanking() reconstruye
     // rankingModel según la pestaña elegida sin volver a preguntar al
@@ -828,6 +1135,9 @@ ApplicationWindow {
         for (var i = 0; i < tiendaCrudo.length; i++) {
             if (tiendaCrudo[i].codigo === codigo) return tiendaCrudo[i];
         }
+        // De temporada y fuera del catálogo: lo lleva puesto otra persona.
+        const nombre = Temporadas.nombreObjeto(codigo);
+        if (nombre !== "") return { codigo: codigo, nombre: nombre, rareza: "oro" };
         return null;
     }
     // Localización del catálogo (logros/tienda) -- ver comentario gemelo
@@ -847,6 +1157,8 @@ ApplicationWindow {
         return t === clave ? descripcionServidor : t;
     }
     function nombreObjetoLocalizado(codigo, nombreServidor) {
+        var deTemporada = Temporadas.nombreObjeto(codigo);
+        if (deTemporada !== "") return deTemporada;
         var clave = "objeto_" + codigo + "_nombre";
         var t = Idioma.t(clave);
         return t === clave ? nombreServidor : t;
@@ -887,24 +1199,7 @@ ApplicationWindow {
     }
     // Nombre de combinación de póker -- ver el comentario gemelo en
     // qml/Main.qml.
-    function comboLocalizado(comboEs) {
-        var mapa = {
-            "Carta Alta": "combo_carta_alta",
-            "Pareja": "combo_pareja",
-            "Doble Pareja": "combo_doble_pareja",
-            "Trio": "combo_trio",
-            "Escalera": "combo_escalera",
-            "Color": "combo_color",
-            "Full House": "combo_full_house",
-            "Poker": "combo_poker",
-            "Escalera Color": "combo_escalera_color",
-            "Escalera Real": "combo_escalera_real"
-        };
-        var clave = mapa[comboEs];
-        if (!clave) return comboEs;
-        var t = Idioma.t(clave);
-        return t === clave ? comboEs : t;
-    }
+    function comboLocalizado(comboEs) { return Idioma.combo(comboEs); }
     function colorRareza(r) {
         return r === "oro" ? "#e3bb82" : r === "plata" ? "#9aa4ab" : r === "bronce" ? "#c98f5f" : "#7d848f";
     }
@@ -985,6 +1280,12 @@ ApplicationWindow {
             ventana.listarPresetsMesa();
             return;
         }
+        // Los de temporada van con su color: no hay variante que elegir.
+        if (Temporadas.leer(codigo) !== null) {
+            var fila = objetoTiendaPorCodigo(codigo);
+            redcliente.equiparObjeto(servidorHost, servidorPuerto, tokenSesion, fila.categoria, codigo);
+            return;
+        }
         var info = objetoTiendaPorCodigo(codigo);
         // "tapete_borde" (capas de tapete, 2026-09-30) tiene sus propias
         // maderas, guardadas por separado de la base -- mismo popup de
@@ -1022,8 +1323,9 @@ ApplicationWindow {
         }
         popupAcabado.abrir(slot, codigo, marcoPropio);
     }
-    ListModel { id: tiendaModel }
-    function reordenarTienda() {
+    // "Lo mío": solo lo que ya tienes, para ponértelo.
+    property bool tiendaSoloMio: false
+    function calcularFilasTienda() {
         var categoriasMarco = ["textura", "efecto", "decoracion_lateral", "decoracion_superior"];
         var busqueda = busquedaTienda.trim().toLowerCase();
         var esCartaBaraja = function(o) { return o.codigo.indexOf("carta_") === 0; };
@@ -1038,10 +1340,13 @@ ApplicationWindow {
             var pasaPestana = ventana.pestanaTiendaActual === 0
                    ? categoriasMarco.indexOf(o.categoria) >= 0
                    : ventana.pestanaTiendaActual === 1
-                   ? (o.categoria === "reverso_carta" || o.categoria === "tapete" || o.categoria === "tapete_borde")
+                   ? (o.categoria === "reverso_carta" || o.categoria === "tapete" || o.categoria === "tapete_borde" || o.categoria === "efecto_allin")
                    : o.categoria === "titulo";
             var pasaBusqueda = busqueda === "" || o.nombre.toLowerCase().indexOf(busqueda) >= 0;
-            return pasaPestana && pasaBusqueda;
+            // De temporada solo sale lo que ya es tuyo y lo que se vende ahora: los premios
+            // y lo demás se enseñan juntos en la vitrina (PantallaTemporada).
+            var pasaTemporada = !o.temporada || o.poseido === 1 || o.via === "tienda";
+            return pasaPestana && pasaBusqueda && pasaTemporada && (!ventana.tiendaSoloMio || o.poseido === 1);
         });
 
         // Tarjeta sintética representando la baraja entera -- mismo
@@ -1050,8 +1355,8 @@ ApplicationWindow {
             var cartas = tiendaCrudo.filter(esCartaBaraja);
             var nombreBaraja = Idioma.t("nombre_carta_baraja");
             var pasaBusquedaBaraja = busqueda === "" || nombreBaraja.toLowerCase().indexOf(busqueda) >= 0;
-            if (pasaBusquedaBaraja && cartas.length > 0) {
-                var algunaPoseida = cartas.some(function(c) { return c.poseido === 1; });
+            var algunaPoseida = cartas.some(function(c) { return c.poseido === 1; });
+            if (pasaBusquedaBaraja && cartas.length > 0 && (!ventana.tiendaSoloMio || algunaPoseida)) {
                 var lateral1 = redcliente.loadoutMarco.decoracionLateral1 || "";
                 var lateral2 = redcliente.loadoutMarco.decoracionLateral2 || "";
                 var algunaEquipada = cartas.some(function(c) {
@@ -1080,42 +1385,35 @@ ApplicationWindow {
         filas.sort(function(a, b) {
             var g = grupoTienda(a) - grupoTienda(b);
             if (g !== 0) return g;
+            if (!a.temporada !== !b.temporada) return a.temporada ? -1 : 1;  // las de temporada, primero
             if (a.nivelMinimo !== b.nivelMinimo) return a.nivelMinimo - b.nivelMinimo;
             if (a.precioTreboles !== b.precioTreboles) return a.precioTreboles - b.precioTreboles;
             return a.nombre.localeCompare(b.nombre);
         });
 
-        tiendaModel.clear();
-        for (var i = 0; i < filas.length; i++) tiendaModel.append(filas[i]);
+        return filas;
+    }
+    // Poner y quitar: las decoraciones laterales eligen lado, los tapetes color, y las
+    // de metal acabado; el resto se pone directamente.
+    function ponerObjeto(codigo, categoria) {
+        if (categoria === "decoracion_lateral") {
+            var info = objetoTiendaPorCodigo(codigo);
+            popupAcabado.abrirLateral(codigo, info ? info.nombre : codigo, marcoPropio,
+                                      redcliente.loadoutMarco.decoracionLateral1 === codigo,
+                                      redcliente.loadoutMarco.decoracionLateral2 === codigo);
+        } else if (categoria === "tapete" || categoria === "tapete_borde") abrirPopupTapete(codigo);
+        else equiparConAcabado(categoria, codigo);
+    }
+    function quitarObjeto(codigo, categoria) {
+        var slots = categoria !== "decoracion_lateral" ? [categoria]
+            : ["decoracion_lateral_1", "decoracion_lateral_2"].filter(function(slot, i) {
+                return redcliente.loadoutMarco[i === 0 ? "decoracionLateral1" : "decoracionLateral2"] === codigo; });
+        for (var i = 0; i < slots.length; i++)
+            redcliente.equiparObjeto(servidorHost, servidorPuerto, tokenSesion, slots[i], "");
     }
 
-    // ── Cuenta > Personalizar (Fase M1 del port a móvil, 2026-09-01) ────
-    property int pestanaPersonalizarActual: 0  // 0=Texturas,1=Efectos,2=Decoraciones,3=Títulos,4=Reversos
     property string mensajeTienda: ""
     property string mensajeTorneos: ""
-    // Categoría(s) de shop_items que corresponde a cada pestaña -- port
-    // directo de escritorio.
-    function categoriasPersonalizar(indice) {
-        if (indice === 0) return ["textura"];
-        if (indice === 1) return ["efecto"];
-        if (indice === 2) return ["decoracion_lateral", "decoracion_superior"];
-        if (indice === 3) return ["titulo"];
-        // Reverso de cartas -- Fase 1 de "segunda ola de cosméticos"
-        // (2026-09-17).
-        // Mesa: reverso de cartas + tapete + borde de tapete (capas de
-        // tapete, 2026-09-30).
-        if (indice === 4) return ["reverso_carta", "tapete", "tapete_borde"];
-        return [];
-    }
-    // Objetos YA POSEÍDOS de la pestaña activa -- Personalizar solo
-    // equipa, nunca compra (comprar es la Tienda, pantalla propia en el
-    // riel desde la Fase M2).
-    readonly property var itemsPersonalizar: {
-        var cats = categoriasPersonalizar(pestanaPersonalizarActual);
-        return tiendaCrudo.filter(function(o) {
-            return o.poseido === 1 && cats.indexOf(o.categoria) >= 0;
-        });
-    }
     // Iconos de decoración -- mismo criterio que Avatar.qml::
     // rutaIconoDecoracion() (el nombre de fichero es el propio código).
     function rutaIconoObjetoTienda(codigo, categoria) {
@@ -1155,32 +1453,39 @@ ApplicationWindow {
         if (categoria === "efecto") return base + "efecto_generico.png";
         return "";
     }
+    property var rankingTemporada: []
     function reordenarRanking() {
-        var filas = rankingCrudo.slice();
+        // Con un servidor anterior no hay filas de temporada: se ordena por puntos como siempre.
+        var deTemporada = ordenRankingActual === 2 && hayTemporada;
+        var filas = (deTemporada ? rankingTemporada : rankingCrudo).slice();
         if (ordenRankingActual === 0) {
             filas.sort((a, b) => b.partidasGanadas - a.partidasGanadas);
         } else if (ordenRankingActual === 1) {
             filas.sort((a, b) => (b.partidasGanadas / b.partidasJugadas) -
                                   (a.partidasGanadas / a.partidasJugadas));
-        } else {
+        } else if (!deTemporada) {
             filas.sort((a, b) => b.elo - a.elo);
         }
         // "posicion" es el puesto REAL -- se guarda ANTES de repartir
         // entre podio/resto, mismo motivo que escritorio: la lista de
         // abajo empieza en el 4º puesto pero debe seguir mostrando "4",
         // "5"... no reiniciar en "1".
-        for (var i = 0; i < filas.length; i++) filas[i].posicion = i + 1;
+        // En temporada, 0 = todavía no opta al podio: va en la lista, sin puesto.
+        for (var i = 0; i < filas.length; i++) {
+            filas[i].posicion = deTemporada ? filas[i].puesto : i + 1;
+            if (filas[i].rivales === undefined) filas[i].rivales = 0;
+        }
 
         // Podio: top 3 aparte, la lista de siempre sigue desde el 4º
         // puesto -- mismo criterio que escritorio, sin duplicar el top 3.
-        rankingPodio = filas.length >= 3 ? filas.slice(0, 3) : [];
-        var resto = filas.length >= 3 ? filas.slice(3) : filas;
+        // Con menos de tres clasificados, los que haya: los demás puestos salen libres.
+        var enPodio = 0;
+        while (enPodio < 3 && enPodio < filas.length && filas[enPodio].posicion > 0) enPodio++;
+        rankingPodio = filas.slice(0, enPodio);
+        var resto = filas.slice(enPodio);
         rankingModel.clear();
         for (var i = 0; i < resto.length; i++) rankingModel.append(resto[i]);
-        // Reactiva el "pin" de contentY=0 (ver el comentario grande junto
-        // a listaRankingMovil.anclarArriba) para este reordenamiento.
-        listaRankingMovil.anclarArriba = true;
-        Qt.callLater(() => { listaRankingMovil.contentY = listaRankingMovil.originY; });
+        Qt.callLater(pantallaRanking.irAMi);
     }
     // ── Social -- mismo criterio que escritorio (ver Main.qml de qml/) ──
     ListModel { id: modeloAmigos }
@@ -1263,6 +1568,10 @@ ApplicationWindow {
     // Fase M1 del port de progresión a móvil (2026-09-01) -- XP total,
     // para la pestaña Progreso (Cuenta). Sin esto móvil no tenía forma
     // de saber en qué nivel está el jugador.
+    /// ¿Han llegado ya las estadísticas de esta cuenta? Hasta entonces no se sabe el nivel ni
+    /// los Tréboles: enseñar "Nivel 1" sería mentira.
+    property bool statsLeidas: false
+    readonly property bool cargandoCuenta: tokenSesion !== "" && !sesionOffline && !statsLeidas
     property int statsXpTotal: 0
     property int statsRachaActual: 0
     property int statsRachaMaxima: 0
@@ -1293,6 +1602,8 @@ ApplicationWindow {
     // Tréboles (precio de la Tienda) y si la cuenta es admin (código de
     // objeto visible en las tarjetas, mismo criterio que escritorio).
     property int statsTreboles: 0
+    /// Cuándo se creó el código de recuperación; 0 = no tiene, -1 = no se sabe.
+    property real statsCodigoDesde: -1
     property bool statsEsAdmin: false
 
     // Fase 4 del sistema de progresión: colores/etiquetas de rareza --
@@ -1313,7 +1624,10 @@ ApplicationWindow {
         var rango = { "bronce": 0, "plata": 1, "oro": 2 };
         var copia = logros.slice();
         copia.sort(function(a, b) {
-            if (a.desbloqueado !== b.desbloqueado) return a.desbloqueado ? 1 : -1;
+            // Primero lo que se puede reclamar, luego lo que falta y al final lo hecho.
+            var pa = a.desbloqueado && a.reclamado === 0 ? 0 : a.desbloqueado ? 2 : 1;
+            var pb = b.desbloqueado && b.reclamado === 0 ? 0 : b.desbloqueado ? 2 : 1;
+            if (pa !== pb) return pa - pb;
             var ra = rango[a.rareza] !== undefined ? rango[a.rareza] : 99;
             var rb = rango[b.rareza] !== undefined ? rango[b.rareza] : 99;
             return ra - rb;
@@ -1443,7 +1757,7 @@ ApplicationWindow {
     ListModel { id: mensajesChatPartida }
 
     // ── Partida ──────────────────────────────────────────────────────────
-    ListModel { id: historialMovil }
+    ListModel { id: historial }
     property int objetivoManos: 0
     property int tipoLimiteActual: 0
     property bool permitirRecompraActual: false
@@ -1470,9 +1784,9 @@ ApplicationWindow {
     property bool verMiTapete: false
     readonly property string miTapete: redcliente.loadoutMarco.tapete || ""
     readonly property string miTapeteBorde: redcliente.loadoutMarco.tapeteBorde || ""
-    readonly property string tapeteMesaActivo: miTapete === "" ? tapeteAnfitrion
+    readonly property string tapeteMesaActivo: miTapete === "" && !ventana.modoOfflineActivo ? tapeteAnfitrion
         : ((verMiTapete || ventana.modoOfflineActivo) ? miTapete : tapeteAnfitrion)
-    readonly property string tapeteBordeMesaActivo: miTapete === "" ? tapeteBordeAnfitrion
+    readonly property string tapeteBordeMesaActivo: miTapete === "" && !ventana.modoOfflineActivo ? tapeteBordeAnfitrion
         : ((verMiTapete || ventana.modoOfflineActivo) ? miTapeteBorde : tapeteBordeAnfitrion)
     // Foto de mesa (2026-10-03, docs/plan-mesa-con-foto.md): mismo criterio
     // que el árbol de escritorio (ver allí para el detalle).
@@ -1575,7 +1889,7 @@ ApplicationWindow {
         if (ventana.colaEliminados.length === 0) return;
         var n = ventana.colaEliminados[0];
         ventana.colaEliminados = ventana.colaEliminados.slice(1);
-        mesaJuegoMovil.anunciarEliminado(n);
+        mesaJuego.anunciarEliminado(n);
         if (ventana.colaEliminados.length > 0) temporizadorEliminados.restart();
     }
     Timer {
@@ -1629,19 +1943,22 @@ ApplicationWindow {
         }
     }
 
-    // Antes de unirse/reanudar hace falta un nombre — si todavía no se ha
-    // escrito, se abre el popup en vez de mandar una petición con nombre
-    // vacío que el servidor tendría que autogenerar.
+    // Antes de unirse/reanudar hace falta un nombre: a un invitado sin él se le pone uno,
+    // en vez de mandar una petición vacía o cortarle el paso.
+    function asegurarNombre() {
+        if (ventana.nombreJugador === "")
+            ventana.nombreJugador = Idioma.t("prefijo_invitado") + Math.floor(Math.random() * 100000);
+    }
     function unirse(salaId, codigo) {
-        if (nombreJugador === "") { campoNombre.abrir(""); return; }
+        asegurarNombre();
         redcliente.unirseASala(servidorHost, servidorPuerto, nombreJugador, salaId, codigo);
     }
     function observar(salaId) {
-        if (nombreJugador === "") { campoNombre.abrir(""); return; }
+        asegurarNombre();
         redcliente.unirseComoEspectador(servidorHost, servidorPuerto, nombreJugador, salaId);
     }
     function reanudar(archivo) {
-        if (nombreJugador === "") { campoNombre.abrir(""); return; }
+        asegurarNombre();
         // El "false" de público/privado que sigue aquí abajo ya NO decide
         // nada -- el servidor usa el público/privado guardado de verdad en
         // el snapshot para CARGAR_PARTIDA (ver server/main.cpp), no lo que
@@ -1688,15 +2005,19 @@ ApplicationWindow {
         // invitado"), tanto si viene de las pantallas Login/Registro como
         // del intento silencioso al arrancar (iniciarSesionConToken, ver
         // Component.onCompleted).
-        function onRegistroOk(accountId, username, token) {
+        function onRegistroOk(accountId, username, token, codigo) { entrarConCodigo(accountId, username, token, codigo); }
+        function onRecuperacionOk(accountId, username, token, codigo) { entrarConCodigo(accountId, username, token, codigo); }
+        // Con la cuenta recién creada o recuperada: antes de la portada, su código.
+        function entrarConCodigo(accountId, username, token, codigo) {
+            enviandoLogin = false;
             if (decisionInicioTomada) return;
             decisionInicioTomada = true;
             nombreJugador = username;
             tokenSesion = token;
             miAccountId = accountId;
             mensajeErrorLogin = "";
-            pantalla = "Salas";
-            redcliente.refrescarSalas(servidorHost, servidorPuerto);
+            codigoRecuperacionNuevo = codigo;
+            pantalla = codigo !== "" ? "Codigo" : "Portada";
             redcliente.conectarPresencia(servidorHost, servidorPuerto);
             // Fase M0 del port de progresión a móvil (2026-09-01, ver
             // memoria qt_mobile_progression_port_plan) -- se pide ya
@@ -1707,7 +2028,9 @@ ApplicationWindow {
             redcliente.consultarTienda(servidorHost, servidorPuerto, tokenSesion);
             ventana.pedirDatosDeCuenta();
         }
+        function onSesionCerrada() { sesionPerdida(); }
         function onRegistroError(mensaje) {
+            enviandoLogin = false;
             mensajeErrorLogin = mensaje;
         }
         // Foto de avatar (2026-10-02) -- ver el comentario gemelo en el Main.qml de escritorio.
@@ -1748,10 +2071,9 @@ ApplicationWindow {
             if (recuperacion.recuperando) {
                 pantalla = recuperacion.enPartida ? "Partida" : "Lobby";
             } else {
-                pantalla = "Salas";
-                redcliente.refrescarSalas(servidorHost, servidorPuerto);
-                redcliente.conectarPresencia(servidorHost, servidorPuerto);
+                pantalla = "Portada";
             }
+            redcliente.conectarPresencia(servidorHost, servidorPuerto);
             // Ver el mismo comentario en onRegistroOk.
             redcliente.consultarTienda(servidorHost, servidorPuerto, tokenSesion);
             ventana.pedirDatosDeCuenta();
@@ -1770,13 +2092,14 @@ ApplicationWindow {
                 }
                 return o;
             });
-            reordenarTienda();
         }
         // Fase M2 -- comprar (Tienda), mismo criterio que
         // onObjetoEquipado/onObjetoEquiparError de abajo.
         function onObjetoComprado(codigo) {
             ventana.mensajeTienda = "";
             redcliente.consultarTienda(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+            // El saldo de Tréboles viene con las estadísticas.
+            redcliente.consultarEstadisticas(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
         }
         function onObjetoCompraError(mensaje) {
             ventana.mensajeTienda = mensaje;
@@ -1785,22 +2108,28 @@ ApplicationWindow {
         // (parsearFilasChat() en C++, ver NetworkClient.hpp), un
         // QVariantMap por logro.
         function onLogrosActualizados(logros) {
+            // Los mismos de antes (al entrar llegan primero los guardados y luego los del
+            // servidor): no se rehace la lista.
+            var firma = Idioma.actual + JSON.stringify(logros);
+            if (firma === firmaLogros) return;
+            firmaLogros = firma;
             var traducidos = logros.map(function(l) {
                 l.nombre = nombreLogroLocalizado(l.codigo, l.nombre);
                 l.descripcion = descripcionLogroLocalizado(l.codigo, l.descripcion);
                 return l;
             });
             var ordenados = ordenarLogros(traducidos);
-            logrosModel.clear();
             var porReclamar = 0;
             for (var i = 0; i < ordenados.length; i++) {
                 // Un servidor anterior no manda "reclamado": todo lo desbloqueado
                 // cuenta como ya reclamado (recibía su recompensa al momento).
                 if (ordenados[i].reclamado === undefined) ordenados[i].reclamado = 1;
                 if (ordenados[i].desbloqueado === 1 && ordenados[i].reclamado === 0) porReclamar++;
-                logrosModel.append(ordenados[i]);
             }
+            logrosModel.clear();
+            logrosModel.append(ordenados);  // de una vez: de uno en uno avisa 40 veces
             logrosPorReclamar = porReclamar;
+            logrosRev++;
         }
         // Personalizar (Fase M1 del port a móvil) -- refresca loadout Y
         // tienda tras equipar/desequipar, mismo criterio que escritorio.
@@ -1818,6 +2147,33 @@ ApplicationWindow {
             ventana.mensajeTorneos = Idioma.tf("reto_reclamado_treboles", [treboles]);
             redcliente.consultarLogros(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
             redcliente.consultarEstadisticas(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+        }
+        function onTemporadaCambio() {
+            ventana.temporada = redcliente.temporada;
+            ventana.ahora = Date.now() / 1000;
+            // Terminó una que jugaste y aún no has visto el final: se abre sola, una vez.
+            if (ventana.temporada.sin_ver > 0 && ventana.pantalla === "Portada") {
+                ventana.irA("Temporada");
+                pantallaTemporada.verCerrada(ventana.temporada.sin_ver);
+            }
+        }
+        function onRetoTemporadaReclamado(codigo, treboles) {
+            var premio = "";
+            for (var i = 0; i < ventana.retosTemporada.length; i++)
+                if (ventana.retosTemporada[i].codigo === codigo) premio = ventana.retosTemporada[i].premio;
+            ventana.quitarRetoGanadoPendiente(codigo);
+            ventana.mensajeTorneos = treboles > 0 ? Idioma.tf("reto_reclamado_treboles", [treboles])
+                                                  : Idioma.tf("reto_reclamado_objeto", [Temporadas.nombreObjeto(premio)]);
+            ventana.pedirTemporada();
+            redcliente.consultarTienda(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+            redcliente.consultarEstadisticas(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
+        }
+        function onRetoTemporadaError(codigo, mensaje) {
+            // Lo que ya no se puede cobrar no se queda pidiéndolo para siempre.
+            if (mensaje === "error_reto_ya_reclamado" || mensaje === "error_reto_temporada_terminada")
+                ventana.quitarRetoGanadoPendiente(codigo);
+            ventana.mensajeTorneos = mensaje;
+            ventana.pedirTemporada();
         }
         function onRetoReclamarError(mensaje) {
             // "mensaje" ya es una CLAVE -- ver el comentario gemelo en
@@ -1845,6 +2201,7 @@ ApplicationWindow {
             // Token caducado/revocado -- se olvida y se deja Inicio tal
             // cual (ya es la pantalla por defecto al arrancar, antes de
             // que esto pueda llegar).
+            if (pantalla === "Inicio" && !decisionInicioTomada) mensajeErrorConexion = mensaje;
             tokenSesion = "";
         }
         // El login automático con el token guardado no tuvo respuesta (red caída
@@ -1862,19 +2219,24 @@ ApplicationWindow {
         function onUsernameCambiado(nuevoUsername) {
             nombreJugador = nuevoUsername;
             mensajeErrorLogin = "";
-            cajaNuevoUsernameMovil.valor = "";
+            popupDatosCuenta.hecho("acceso_nombre_hecho");
         }
         function onUsernameError(mensaje) {
             tratarErrorCuenta(mensaje);
         }
         function onPasswordCambiada() {
             mensajeErrorLogin = "";
-            cajaPasswordActualMovil.valor = "";
-            cajaPasswordNuevaMovil.valor = "";
+            popupDatosCuenta.hecho("acceso_clave_hecho");
         }
         function onPasswordError(mensaje) {
             tratarErrorCuenta(mensaje);
         }
+        function onCodigoRecuperacionCreado(codigo) {
+            mensajeErrorLogin = "";
+            popupDatosCuenta.codigoCreado(codigo);
+            redcliente.consultarEstadisticas(servidorHost, servidorPuerto, tokenSesion);
+        }
+        function onCodigoRecuperacionError(mensaje) { tratarErrorCuenta(mensaje); }
         // ── Social ────────────────────────────────────────────────────────
         function onJugadoresBusquedaActualizados(jugadores) {
             modeloBusqueda.clear();
@@ -1884,7 +2246,19 @@ ApplicationWindow {
             modeloAmigos.clear();
             for (var i = 0; i < amigos.length; i++) modeloAmigos.append(amigos[i]);
             reconstruirModeloAmigosConChat();
+            contarAmigosEnLinea();
         }
+        function onAmigoEstadoCambio(accountId, estado) { ponerEstadoAmigo(accountId, estado); }
+        function onPerfilCambiado(accountId) {
+            // Desde otro dispositivo tuyo, o un amigo.
+            if (accountId === ventana.miAccountId) {
+                redcliente.consultarEstadisticas(servidorHost, servidorPuerto, tokenSesion);
+                redcliente.consultarLoadout(servidorHost, servidorPuerto, tokenSesion);
+            } else {
+                redcliente.listarAmigos(servidorHost, servidorPuerto);
+            }
+        }
+        function onPresenciaAbierta() { redcliente.listarAmigos(servidorHost, servidorPuerto); }
         function onSolicitudesActualizadas(solicitudes) {
             modeloSolicitudes.clear();
             for (var i = 0; i < solicitudes.length; i++) modeloSolicitudes.append(solicitudes[i]);
@@ -1957,7 +2331,7 @@ ApplicationWindow {
             // cliente simplemente nunca limpiaba su propia lista local.
             mensajesChatSala.clear();
             mensajesChatPartida.clear();
-            historialMovil.clear();
+            historial.clear();
             mensajeEnEspera = "";
             listaEsperando = [];
         }
@@ -1976,9 +2350,11 @@ ApplicationWindow {
             hostActual = host;
             soyHost = (host === nombreJugador);
             nombresEsperadosLobby = esperadosNombresCsv;
+            if (arrancarAlCrear && soyHost) { arrancarAlCrear = false; redcliente.empezarPartida(); }
         }
         function onChatRecibido(de, texto, canal) {
             var destino = canal === "partida" ? mensajesChatPartida : mensajesChatSala;
+            if (destino.count >= 200) destino.remove(0);
             destino.append({
                 autor: de,
                 mensaje: texto,
@@ -2004,7 +2380,7 @@ ApplicationWindow {
         }
         // Animación de apuesta: fichas del avatar al bote (Mesa.qml).
         function onFichasApostadas(jugador, cantidad) {
-            if (ventana.nivelAnimaciones >= 1) mesaJuegoMovil.lanzarFichas(jugador, cantidad);
+            if (ventana.nivelAnimaciones >= 1) mesaJuego.lanzarFichas(jugador, cantidad);
         }
         // Dealer y ciegas de la mano que empieza, ANTES de las ciegas: los marcadores viajan al
         // asiento nuevo (Mesa.moverMarcador). El GAME_STATE siguiente los repite.
@@ -2017,13 +2393,13 @@ ApplicationWindow {
         }
         // Alguien se queda sin fichas: aro dorado en su asiento y, si no fue por una ciega, banda.
         function onJugadorAllIn(jugador, cantidad, porCiega) {
-            if (ventana.nivelAnimaciones >= 1) mesaJuegoMovil.avisarAllIn(jugador, cantidad, !porCiega);
+            if (ventana.nivelAnimaciones >= 1) mesaJuego.avisarAllIn(jugador, cantidad, !porCiega);
         }
         // Eliminados: asiento apagado y aviso (uno cada vez si son varios).
         function onJugadoresEliminados(jugadoresCsv) {
             var nombres = jugadoresCsv.length > 0 ? jugadoresCsv.split(",") : [];
             if (ventana.nivelAnimaciones < 1) {
-                mesaJuegoMovil.eliminados = mesaJuegoMovil.eliminados.concat(nombres);
+                mesaJuego.eliminados = mesaJuego.eliminados.concat(nombres);
                 return;
             }
             ventana.colaEliminados = ventana.colaEliminados.concat(nombres);
@@ -2039,12 +2415,12 @@ ApplicationWindow {
             // Ya no hay más turnos: fuera los botones de apuesta y el aro de tiempo.
             tuTurno = false;
             turnoNombre = "";
-            mesaJuegoMovil.prepararShowdown(jugadoresCsv.length > 0 ? jugadoresCsv.split(",") : []);
+            mesaJuego.prepararShowdown(jugadoresCsv.length > 0 ? jugadoresCsv.split(",") : []);
         }
         function onManoRevelada(jugador, cartasCsv, combo, mejoresCsv, temprana) {
             // Si es la tuya (obligada o por decisión), ya no hay nada que ofrecer enseñar.
             if (jugador === nombreJugador) ventana.puedeMostrarMisCartas = false;
-            mesaJuegoMovil.revelarMano(jugador, cartasCsv.split(","), comboLocalizado(combo));
+            mesaJuego.revelarMano(jugador, cartasCsv.split(","), comboLocalizado(combo));
             if (mejoresCsv.length > 0) {
                 var m = Object.assign({}, ventana.mejoresPorJugador);
                 m[jugador] = mejoresCsv.split(",");
@@ -2118,8 +2494,8 @@ ApplicationWindow {
                 inicioTurnoMs = Date.now();
                 fraccionTiempoRestante = 1.0;
             }
-            jugadoresPartida.clear();
             var jugadores = jugadoresStr.split(";");
+            var filas = [];
             for (var i = 0; i < jugadores.length; i++) {
                 var campos = jugadores[i].split(":");
                 // campos[4..9]: visibilidad a otros jugadores, parte B
@@ -2130,7 +2506,7 @@ ApplicationWindow {
                 // manda a todos los asientos con el avatar por defecto: el propio se rellena aquí
                 // con tu marco y tu loadout reales (ya cacheados en el cliente).
                 var esYoLocal = ventana.modoOfflineActivo && campos[0] === nombreJugador;
-                jugadoresPartida.append({
+                filas.push({
                     nombre: campos[0],
                     saldo: campos[1],
                     apuesta: campos[2],
@@ -2147,8 +2523,9 @@ ApplicationWindow {
                     reversoCarta: campos.length > 13 ? campos[13] : "",
                     // Foto de avatar (2026-10-02) -- ver el comentario
                     // gemelo en el Main.qml de escritorio.
-                    accountId: campos.length > 14 ? parseInt(campos[14]) : 0,
-                    fotoHash: campos.length > 15 ? campos[15] : ""
+                    accountId: esYoLocal ? ventana.miAccountId : campos.length > 14 ? parseInt(campos[14]) : 0,
+                    fotoHash: campos.length > 15 ? campos[15] : "",
+                    efectoAllIn: esYoLocal ? (ventana.miLoadoutLocal.efectoAllIn || "") : campos.length > 16 ? campos[16] : ""
                 });
                 if (campos.length > 15 && campos[14] !== "" && parseInt(campos[14]) > 0 &&
                     campos[15] !== "" &&
@@ -2170,20 +2547,22 @@ ApplicationWindow {
                     }
                 }
             }
+            ventana.ponerJugadores(filas);
+            mesaJuego.cerrarCalle(ronda);
             // Quien vuelve a tener fichas (recompra) deja de estar apagado.
-            if (mesaJuegoMovil.eliminados.length > 0) {
+            if (mesaJuego.eliminados.length > 0) {
                 var apagados = [];
-                for (var e = 0; e < mesaJuegoMovil.eliminados.length; e++) {
+                for (var e = 0; e < mesaJuego.eliminados.length; e++) {
                     for (var q = 0; q < jugadoresPartida.count; q++) {
                         var jq = jugadoresPartida.get(q);
-                        if (jq.nombre === mesaJuegoMovil.eliminados[e] && (parseInt(jq.saldo) || 0) === 0) apagados.push(jq.nombre);
+                        if (jq.nombre === mesaJuego.eliminados[e] && (parseInt(jq.saldo) || 0) === 0) apagados.push(jq.nombre);
                     }
                 }
-                if (apagados.length !== mesaJuegoMovil.eliminados.length) mesaJuegoMovil.eliminados = apagados;
+                if (apagados.length !== mesaJuego.eliminados.length) mesaJuego.eliminados = apagados;
             }
         }
         function onEventoJuego(evento, tipo, jugador) {
-            historialMovil.append({
+            historial.append({
                 linea: evento,
                 tipo: tipo,
                 jugador: jugador,
@@ -2197,13 +2576,14 @@ ApplicationWindow {
             ventana.colaEliminados = [];
             // La mano nueva cierra cualquier decisión de fin de mano que siguiera abierta (el servidor
             // sigue adelante si vence el plazo del voto).
+            esperandoVotos = false;
             votoAbierto = false;
             votoExtensionAbierto = false;
             // Fin de la mano anterior: TODAS las cartas vuelven al dealer (las de los asientos, las
             // tuyas y las comunitarias, que primero se voltean). Sin animaciones, simplemente se
             // limpia la mesa.
-            if (ventana.animarMesa) mesaJuegoMovil.recogerCartas();
-            else mesaJuegoMovil.reiniciarSinAnimar();
+            if (ventana.animarMesa) mesaJuego.recogerCartas();
+            else mesaJuego.reiniciarSinAnimar();
             revealsShowdown = [];
             resumenBotes = [];
             mejoresPorJugador = ({});
@@ -2215,6 +2595,8 @@ ApplicationWindow {
             showdownAbierto = false;
             // A partir de aquí lo que llega son eventos NUEVOS de esta sesión: se pueden animar.
             ventana.animacionesMesaActivas = true;
+            // Hasta que se repartan, nadie tiene cartas (repartirMano las devuelve).
+            if (ventana.animarMesa && !redcliente.esEspectador) mesaJuego.sinCartas = true;
         }
         function onMesaActualizada(cartasCsv) {
             cartasMesa = cartasCsv.length > 0 ? cartasCsv.split(",") : [];
@@ -2223,7 +2605,7 @@ ApplicationWindow {
             // Llega justo al repartir, antes de cualquier turno. Con animaciones, primero arranca el
             // reparto (tus cartas esperan a que aterrice cada carta voladora: tu asiento las ve
             // boca abajo y las voltea) y después se guardan.
-            if (ventana.animarMesa) mesaJuegoMovil.repartirMano(ventana.ordenRepartoActual());
+            if (ventana.animarMesa) mesaJuego.repartirMano(ventana.ordenRepartoActual());
             miCarta1 = c1;
             miCarta2 = c2;
         }
@@ -2231,7 +2613,7 @@ ApplicationWindow {
             if (accion === "FOLD") {
                 // Las cartas de los demás vuelan al dealer al retirarse. Las TUYAS se quedan: la
                 // estimación de combinaciones sigue actualizándose y te interesa ver qué habrías tenido.
-                if (ventana.animarMesa && jugador !== nombreJugador) mesaJuegoMovil.retirarse(jugador);
+                if (ventana.animarMesa && jugador !== nombreJugador) mesaJuego.retirarse(jugador);
                 retirados = retirados.concat([jugador]);
             }
         }
@@ -2254,7 +2636,8 @@ ApplicationWindow {
             comboActual = comboA;
             comboProbable = comboP;
             comboMaxima = comboM;
-            cajonPartidaMovil.prepararNuevoTurno(minSubida);
+            accionesPartida.nuevoTurno();
+            controlesPartida.panelAbierto = false;
             for (var j = 0; j < jugadoresPartida.count; j++) {
                 if (jugadoresPartida.get(j).nombre === nombreJugador) {
                     jugadoresPartida.setProperty(j, "saldo", String(miSaldo));  // el rol nace texto en el append() (campos[1]) y Asiento lo declara string
@@ -2283,8 +2666,8 @@ ApplicationWindow {
             tuTurno = false;
             turnoNombre = "";
             cartasMesa = cartasCsv.length > 0 ? cartasCsv.split(",") : [];
-            mesaJuegoMovil.botesShowdown = [];
-            mesaJuegoMovil.botePulsado = -1;
+            mesaJuego.botesShowdown = [];
+            mesaJuego.botePulsado = -1;
         }
         function onCartasMostradas(jugador, cartasCsv, combo) {
             // (Sustituido por onManoRevelada: el showdown ya no abre un overlay.)
@@ -2292,7 +2675,7 @@ ApplicationWindow {
         function onBoteEvaluado(numBote, cantidad, jugadoresCsv) {
             var competidores = jugadoresCsv.length > 0 ? jugadoresCsv.split(",") : [];
             var participantes = detallesBotes[numBote] || competidores.map(function(n) { return { nombre: n, aporte: 0 }; });
-            mesaJuegoMovil.botesShowdown = mesaJuegoMovil.botesShowdown.concat([{
+            mesaJuego.botesShowdown = mesaJuego.botesShowdown.concat([{
                 numBote: numBote,
                 cantidad: cantidad,
                 ganador: "",
@@ -2302,7 +2685,7 @@ ApplicationWindow {
         }
         function onBoteGanado(jugador, premio, numBote, combo) {
             // Etiqueta del bote: quién lo ganó y cuánto se llevó (con empate, se suma).
-            var botes = mesaJuegoMovil.botesShowdown.slice();
+            var botes = mesaJuego.botesShowdown.slice();
             for (var i = 0; i < botes.length; i++) {
                 if (botes[i].numBote !== numBote) continue;
                 botes[i] = Object.assign({}, botes[i], {
@@ -2310,19 +2693,20 @@ ApplicationWindow {
                     premio: botes[i].premio + premio
                 });
             }
-            mesaJuegoMovil.botesShowdown = botes;
+            mesaJuego.botesShowdown = botes;
             // Resaltar la mano ganadora y anunciarlo (cinta, fichas al ganador, sonido).
-            mesaJuegoMovil.marcarGanador(jugador, mejoresPorJugador[jugador] || []);
-            mesaJuegoMovil.anunciarGanador(jugador, premio, retirados.indexOf(nombreJugador) < 0,
+            mesaJuego.marcarGanador(jugador, mejoresPorJugador[jugador] || []);
+            mesaJuego.anunciarGanador(jugador, premio, retirados.indexOf(nombreJugador) < 0,
                                            comboLocalizado(combo));
         }
         function onGanadorSinShowdown(jugador, bote) {
             // Todos se retiraron menos uno: la mesa se queda a la vista, cobra y (igual que
             // cualquier retirado) puede elegir si enseña su mano.
-            mesaJuegoMovil.anunciarGanador(jugador, bote, retirados.indexOf(nombreJugador) < 0, "");
+            mesaJuego.anunciarGanador(jugador, bote, retirados.indexOf(nombreJugador) < 0, "");
         }
         function onEsperandoVoto(mensaje) {
             mensajeVoto = mensaje;
+            esperandoVotos = false;
             votoAbierto = true;
             votoPlazoSegundos = Math.round((redcliente.plazoVotoMs || 0) / 1000);
             votoInicioMs = Date.now();
@@ -2336,6 +2720,7 @@ ApplicationWindow {
             // "Continuar" de forma optimista, evita el softlock real
             // reportado (showdown abierto sin panel, tras una
             // reconexión fallida).
+            esperandoVotos = votoAbierto;
             votoAbierto = false;
             mensajeVoto = "";
         }
@@ -2425,7 +2810,6 @@ ApplicationWindow {
                 // se entregan ya, no en el próximo inicio de sesión.
                 if (tokenSesion !== "") ventana.pedirDatosDeCuenta();
             }
-            if (tokenSesion !== "") redcliente.conectarPresencia(servidorHost, servidorPuerto);
         }
         function onPartidaGuardada(archivo) {
             // BUG corregido (visto en vivo: "Guardar y salir" desde dentro
@@ -2469,7 +2853,8 @@ ApplicationWindow {
             // para siempre tras abandonar -- ver Main.qml de qml/.
             soyHost = false;
             // Ver el comentario gemelo en qml/Main.qml.
-            pantalla = (retoEnCurso !== "" || (ventana.sesionOffline && torneosHabilitados)) ? "Torneos" : "Salas";
+            pantalla = retoEnCurso !== "" ? "Torneos" : (salaConBots || ventana.modoOfflineActivo) ? "Portada" : "Salas";
+            salaConBots = false;
             retoEnCurso = "";
             retosGuardadosRev++;
             // Ver el comentario en onFinDePartida -- aquí va ANTES de las
@@ -2482,7 +2867,6 @@ ApplicationWindow {
                 if (tokenSesion !== "") ventana.pedirDatosDeCuenta();
             }
             redcliente.refrescarSalas(servidorHost, servidorPuerto);
-            if (tokenSesion !== "") redcliente.conectarPresencia(servidorHost, servidorPuerto);
         }
         function onError(mensaje) {
             mensajeErrorConexion = Idioma.t("prefijo_error") + mensaje;
@@ -2503,17 +2887,20 @@ ApplicationWindow {
             mensajeErrorConexion = mensaje;
         }
         function onErrorSala(mensaje) {
-            pantalla = "Salas";
+            pantalla = arrancarAlCrear ? "CrearSala" : "Salas";
+            arrancarAlCrear = false;
             mensajeErrorConexion = mensaje;
-            if (tokenSesion !== "") redcliente.conectarPresencia(servidorHost, servidorPuerto);
         }
         function onNombreAsignado(nombre) {
             nombreJugador = nombre;
         }
         function onSalasActualizadas(salasCsv) {
             ventana.refrescandoSalas = false;
+            // Igual que la última vez: no rehacer las mesas (parpadearían y se perdería el sitio).
+            if (salasCsv === ventana._salasCsv) return;
+            ventana._salasCsv = salasCsv;
             salasDisponibles.clear();
-            if (salasCsv.length === 0) { reconstruirSalasAgrupadas(); return; }
+            if (salasCsv.length === 0) return;
             var salas = salasCsv.split(";");
             for (var i = 0; i < salas.length; i++) {
                 var campos = salas[i].split(":");
@@ -2524,7 +2911,6 @@ ApplicationWindow {
                     nombre: campos.slice(3).join(":")
                 });
             }
-            reconstruirSalasAgrupadas();
         }
         function onGuardadasActualizadas(guardadasCsv) {
             ventana.refrescandoGuardadas = false;
@@ -2541,7 +2927,7 @@ ApplicationWindow {
                 });
             }
         }
-        function onRankingActualizado(rankingCsv, acabadosCsv) {
+        function onRankingActualizado(rankingCsv, acabadosCsv, temporadaCsv) {
             var filas = [];
             // Acabados (fase 2 del material): llegan en una lista aparte, por
             // accountId -- ver CONSULTAR_RANKING en el servidor. "" con un
@@ -2583,6 +2969,16 @@ ApplicationWindow {
                 }
             }
             ventana.rankingCrudo = filas;
+            // La temporada ya viene en su orden: primero quien opta al podio.
+            ventana.rankingTemporada = (temporadaCsv || "").split(";").filter(function(f) { return f !== ""; }).map(function(f) {
+                var c = f.split(":");
+                return { accountId: parseInt(c[0]), puesto: parseInt(c[1]), elo: parseInt(c[2]),
+                         partidasJugadas: parseInt(c[3]), rivales: parseInt(c[4]), partidasGanadas: parseInt(c[5]),
+                         tieneMarcoBasico: c[6] === "1", textura: c[7], efecto: c[8],
+                         decoracionLateral1: c[9], decoracionLateral2: c[10], decoracionSuperior: c[11],
+                         acabadoLateral1: c[12], acabadoLateral2: c[13], acabadoSuperior: c[14],
+                         titulo: c[15], username: c.slice(16).join(":") };
+            });
             ventana.reordenarRanking();
         }
         // redcliente.estadisticasCuenta es una Q_PROPERTY (QVariantMap), no
@@ -2621,6 +3017,8 @@ ApplicationWindow {
         }
         function onEstadisticasCuentaCambiaron() {
             var m = redcliente.estadisticasCuenta;
+            if (m.manosJugadas === undefined) return;  // sin cuenta (invitado): mapa vacío
+            ventana.statsLeidas = true;
             ventana.statsManosJugadas = m.manosJugadas;
             ventana.statsManosGanadas = m.manosGanadas;
             ventana.statsPartidasJugadas = m.partidasJugadas;
@@ -2648,6 +3046,7 @@ ApplicationWindow {
             ventana.statsVecesEscaleraColor = m.vecesEscaleraColor;
             ventana.statsVecesEscaleraReal = m.vecesEscaleraReal;
             ventana.statsTreboles = m.treboles;
+            ventana.statsCodigoDesde = m.codigoRecuperacionEn === undefined ? -1 : m.codigoRecuperacionEn;
             ventana.statsEsAdmin = m.esAdmin;
         }
         function onGuardadaRenombrada(mensaje) {
@@ -2677,8 +3076,8 @@ ApplicationWindow {
         function onResincronizado() {
             // No se anima el estado que llega de golpe: hasta la próxima mano nueva.
             ventana.animacionesMesaActivas = false;
-            mesaJuegoMovil.reiniciarSinAnimar();
-            mesaJuegoMovil.eliminados = [];
+            mesaJuego.reiniciarSinAnimar();
+            mesaJuego.eliminados = [];
             ventana.puedeMostrarMisCartas = false;
             ventana.colaEliminados = [];
             mejoresPorJugador = ({});
@@ -2719,5049 +3118,468 @@ ApplicationWindow {
             // 5s pasaba sin que se llegara a leer (reportado 2026-09-18).
             timerErrorConexion.interval = 20000;
             mensajeErrorConexion = motivo ? motivo : "error_conexion_perdida";
-            if (tokenSesion !== "") redcliente.conectarPresencia(servidorHost, servidorPuerto);
         }
     }
 
-    // Versión instalada, discreta, en la esquina (pendiente 9 de CLAUDE.md,
-    // 2026-09-10). Si hay una más nueva lo dice aquí mismo, además del banner.
-    Text {
+    // El paño en penumbra detrás de las páginas (la Portada, Inicio y la mesa traen el suyo).
+    FondoPagina {
+        anchors.fill: parent
+        visible: ["Inicio", "Portada", "Partida"].concat(ventana.tokenSesion !== "" ? ["Tienda"] : []).indexOf(ventana.pantalla) === -1
+    }
+
+    // ── Entrar: Inicio, Login y Registro ─────────────────────────────────
+    PantallaInicio {
         visible: ventana.pantalla === "Inicio"
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 12 * Tema.escala
-        textFormat: Text.StyledText
-        text: "v" + versionChecker.versionActual
-              + (versionChecker.hayVersionNueva
-                 ? " · <font color=\"" + Tema.colorHex(Tema.colorAccent) + "\">hay una nueva: v"
-                   + versionChecker.versionRemota + "</font>"
-                 : "")
-        color: Tema.colorTextoMuyTenue
-        font.pixelSize: 10 * Tema.escala
-    }
-    // ── Pantalla Inicio ──────────────────────────────────────────────────
-    Column {
-        visible: ventana.pantalla === "Inicio"
-        anchors.centerIn: parent
-        spacing: 20 * Tema.escala
-
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 10 * Tema.escala
-            Text {
-                text: "♣"
-                color: Tema.colorAccent
-                font.pixelSize: 26 * Tema.escala
-            }
-            Text {
-                text: "PokerRemake"
-                color: Tema.colorTexto
-                font.bold: true
-                font.family: Tema.fuenteElegante
-                font.pixelSize: 24 * Tema.escala
-                y: 3 * Tema.escala
-            }
+        anchors.fill: parent
+        comprobando: ventana.comprobandoConexion
+        conectado: ventana.conectadoAlServidor
+        permiteLocal: soportaLocal
+        cuentaGuardada: modoJuego.hayIdentidadCacheada ? modoJuego.usernameCacheado : ""
+        mensajeError: ventana.mensajeErrorConexion !== "" ? ventana.resolverMensajeServidor(ventana.mensajeErrorConexion) : ""
+        version: versionChecker.versionActual
+        versionNueva: versionChecker.hayVersionNueva ? versionChecker.versionRemota : ""
+        onEntrar: { ventana.mensajeErrorLogin = ""; ventana.pantalla = "Login"; }
+        onCrearCuenta: { ventana.mensajeErrorLogin = ""; ventana.pantalla = "Registro"; }
+        onEntrarInvitado: {
+            // Una reautenticación silenciosa todavía en vuelo no debe acabar mandando
+            // un token real "jugando de invitado" (ver decisionInicioTomada).
+            ventana.decisionInicioTomada = true;
+            ventana.tokenSesion = "";
+            ventana.asegurarNombre();
+            ventana.mensajeErrorConexion = "";
+            ventana.pantalla = "Portada";
         }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("app_subtitulo")
-            color: Tema.colorTextoTenue
-            font.pixelSize: 10 * Tema.escala
-            font.letterSpacing: 2
-        }
-
-        // Indicador de conectividad: sin esto, la única señal de "no hay
-        // servidor" era el error que salía DESPUÉS de intentar entrar a
-        // Salas — ahora se ve de antemano, en Inicio, y los botones ni
-        // siquiera dejan pasar mientras no haya servidor confirmado.
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 6 * Tema.escala
-            Rectangle {
-                width: 8 * Tema.escala
-                height: 8 * Tema.escala
-                radius: width / 2
-                anchors.verticalCenter: parent.verticalCenter
-                color: ventana.comprobandoConexion ? Tema.colorTextoTenue
-                       : (ventana.conectadoAlServidor ? Tema.colorAccent : Tema.colorPeligro)
-            }
-            Text {
-                color: Tema.colorTextoTenue
-                font.pixelSize: 11 * Tema.escala
-                text: ventana.comprobandoConexion ? Idioma.t("conexion_comprobando")
-                      : (ventana.conectadoAlServidor ? Idioma.t("conexion_conectado") : Idioma.t("conexion_sin_conexion"))
-            }
-        }
-        // Ya no hay campo de nombre libre: la identidad viene de una
-        // cuenta (login/registro) o de un nombre de invitado generado
-        // aquí mismo, sin persistencia. Iniciar sesión/Crear cuenta en la
-        // misma fila -- una pantalla landscape corta de alto no sobra
-        // espacio para apilar tres botones más el de invitado y salir.
-        // Inicio con TRES estados -- ver el comentario gemelo en el
-        // Main.qml de escritorio (comprobando / conectado / sin conexión).
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 10 * Tema.escala
-            visible: ventana.conectadoAlServidor
-            BotonRelleno {
-                text: Idioma.t("boton_iniciar_sesion")
-                radioBorde: 999
-                onClicked: {
-                    ventana.mensajeErrorLogin = "";
-                    ventana.pantalla = "Login";
-                }
-            }
-            BotonContorno {
-                text: Idioma.t("boton_crear_cuenta")
-                radioBorde: 999
-                onClicked: {
-                    ventana.mensajeErrorLogin = "";
-                    ventana.pantalla = "Registro";
-                }
-            }
-        }
-        BotonContorno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_entrar_invitado")
-            radioBorde: 999
-            visible: ventana.conectadoAlServidor
-            onClicked: {
-                // tokenSesion se limpia explícitamente aquí, no se asume
-                // vacío: puede quedar relleno por una sesión guardada de
-                // antes, o por una reautenticación silenciosa todavía en
-                // vuelo (ver decisionInicioTomada más arriba) -- sin esto,
-                // conectar()/crearSala()/etc. podían mandar un token real
-                // aun "jugando de invitado".
-                ventana.decisionInicioTomada = true;
-                ventana.tokenSesion = "";
-                ventana.nombreJugador = Idioma.t("prefijo_invitado") + Math.floor(Math.random() * 100000);
-                ventana.mensajeErrorConexion = "";
-                ventana.pantalla = "Salas";
-                redcliente.refrescarSalas(ventana.servidorHost, ventana.servidorPuerto);
-            }
-        }
-
-        // ── Sin conexión: jugar en local ──────────────────────────────────
-        // Ver el comentario gemelo en el Main.qml de escritorio.
-        BotonRelleno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_jugar_sin_conexion")
-            radioBorde: 999
-            visible: !ventana.conectadoAlServidor && !ventana.comprobandoConexion
-                     && modoJuego.hayIdentidadCacheada
-            onClicked: ventana.entrarSinConexion(true)
-        }
-        BotonContorno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_jugar_como_invitado")
-            radioBorde: 999
-            visible: !ventana.conectadoAlServidor && !ventana.comprobandoConexion
-            onClicked: ventana.entrarSinConexion(false)
-        }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            visible: !ventana.conectadoAlServidor && !ventana.comprobandoConexion
-                     && modoJuego.hayIdentidadCacheada
-            color: Tema.colorTextoTenue
-            font.pixelSize: 11 * Tema.escala
-            text: Idioma.tf("offline_como_usuario", [modoJuego.usernameCacheado])
-        }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: 260 * Tema.escala
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            visible: !ventana.conectadoAlServidor && !ventana.comprobandoConexion
-                     && !modoJuego.hayIdentidadCacheada
-            color: Tema.colorTextoTenue
-            font.pixelSize: 11 * Tema.escala
-            text: Idioma.t("offline_sin_cuenta_cacheada")
-        }
-
-        BotonContorno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_salir")
-            colorBorde: Tema.colorPeligro
-            radioBorde: 999
-            onClicked: {
-                ventana.saliendoExplicitamente = true;
-                Qt.quit();
-            }
-        }
-        Text {
-            visible: ventana.mensajeErrorConexion !== "" && ventana.pantalla === "Inicio"
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: 260 * Tema.escala
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            color: Tema.colorPeligro
-            font.pixelSize: 11 * Tema.escala
-            text: ventana.resolverMensajeServidor(ventana.mensajeErrorConexion)
-        }
-    }
-
-    // ── Pantalla Login ───────────────────────────────────────────────────
-    BarraSuperior {
-        id: barraLoginMovil
-        visible: ventana.pantalla === "Login"
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        textoCentro: Idioma.t("boton_iniciar_sesion")
+        onJugarSinConexion: (conCuenta) => ventana.entrarSinConexion(conCuenta)
         onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
+        navegador: ventana.navegador
+        onSalir: { ventana.saliendoExplicitamente = true; Qt.quit(); }
     }
-    // Área bajo la barra -- el Column de campos se centra AQUÍ, no en toda
-    // la ventana. Con anchors.centerIn: parent (versión anterior) el campo
-    // Usuario quedaba tapado por la barra en pantallas reales de poca
-    // altura (landscape de un móvil): el escritorio nunca lo mostraba
-    // porque su ventana de prueba es mucho más alta que un teléfono real.
-    Item {
-        id: areaContenidoLogin
-        visible: ventana.pantalla === "Login"
-        anchors.top: barraLoginMovil.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-    }
-    Column {
-        visible: ventana.pantalla === "Login"
-        anchors.centerIn: areaContenidoLogin
-        spacing: 12 * Tema.escala
-        width: Math.min(280 * Tema.escala, ventana.width - 60 * Tema.escala)
-
-        // Campos "de mentira" -- mismo patrón que "Nombre de la sala" en
-        // CrearSala, cada uno con su propio CampoEmergente embebido.
-        MarcoHueco {
-            id: cajaUsuarioLogin
-            width: parent.width
-            height: Math.max(Tema.tamanoMinTactil, 54 * Tema.escala)
-            radius: 10 * Tema.escala
-            activo: areaUsuarioLogin.pressed
-            property string valor: ""
-            Text {
-                anchors.left: parent.left
-                anchors.leftMargin: 10 * Tema.escala
-                anchors.verticalCenter: parent.verticalCenter
-                text: cajaUsuarioLogin.valor !== "" ? cajaUsuarioLogin.valor : Idioma.t("placeholder_usuario")
-                color: cajaUsuarioLogin.valor !== "" ? Tema.colorTexto : Tema.colorTextoMuyTenue
-                font.pixelSize: 14 * Tema.escala
-            }
-            MouseArea {
-                id: areaUsuarioLogin
-                anchors.fill: parent
-                onClicked: campoUsuarioLogin.abrir(cajaUsuarioLogin.valor)
-            }
-            CampoEmergente {
-                id: campoUsuarioLogin
-                parent: Overlay.overlay
-                etiqueta: Idioma.t("placeholder_usuario")
-                onAceptado: (texto) => cajaUsuarioLogin.valor = texto
-            }
-        }
-        MarcoHueco {
-            id: cajaPasswordLogin
-            width: parent.width
-            height: Math.max(Tema.tamanoMinTactil, 54 * Tema.escala)
-            radius: 10 * Tema.escala
-            activo: areaPasswordLogin.pressed
-            property string valor: ""
-            Text {
-                anchors.left: parent.left
-                anchors.leftMargin: 10 * Tema.escala
-                anchors.verticalCenter: parent.verticalCenter
-                // Nunca el texto real ni su longitud real -- un número fijo
-                // de puntos, solo para confirmar visualmente que hay algo
-                // escrito (ver el mismo criterio en la sección Cuenta del
-                // cajón de ajustes, más abajo).
-                text: cajaPasswordLogin.valor !== "" ? "••••••••" : Idioma.t("placeholder_password")
-                color: cajaPasswordLogin.valor !== "" ? Tema.colorTexto : Tema.colorTextoMuyTenue
-                font.pixelSize: 14 * Tema.escala
-            }
-            MouseArea {
-                id: areaPasswordLogin
-                anchors.fill: parent
-                onClicked: campoPasswordLogin.abrir(cajaPasswordLogin.valor)
-            }
-            CampoEmergente {
-                id: campoPasswordLogin
-                parent: Overlay.overlay
-                etiqueta: Idioma.t("placeholder_password")
-                esPassword: true
-                onAceptado: (texto) => cajaPasswordLogin.valor = texto
-            }
-        }
-        BotonRelleno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: ventana.enviandoLogin ? Idioma.t("boton_entrando") : Idioma.t("boton_entrar")
-            enabled: !ventana.enviandoLogin
-            radioBorde: 999
-            // Siempre pulsable (salvo mientras viaja el login, que dice
-            // "Entrando…") -- un botón atenuado y mudo no distingue
-            // "te falta algo" de "esto está roto" (ver el mismo criterio
-            // en el Main.qml de escritorio).
-            onClicked: {
-                if (cajaUsuarioLogin.valor.length === 0) {
-                    ventana.mensajeErrorLogin = "error_falta_usuario";
-                    return;
-                }
-                if (cajaPasswordLogin.valor.length === 0) {
-                    ventana.mensajeErrorLogin = "error_falta_password";
-                    return;
-                }
-                ventana.mensajeErrorLogin = "";
-                // Pedirlo a mano es una decisión nueva: su respuesta tiene que
-                // contar aunque antes se entrara sin conexión o como invitado.
-                ventana.decisionInicioTomada = false;
-                ventana.enviandoLogin = true;
-                redcliente.iniciarSesion(ventana.servidorHost, ventana.servidorPuerto,
-                                         cajaUsuarioLogin.valor, cajaPasswordLogin.valor);
-            }
-        }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("enlace_crear_cuenta")
-            color: Tema.colorAccent
-            font.pixelSize: 12 * Tema.escala
-            MouseArea {
-                anchors.fill: parent
-                onClicked: {
-                    ventana.mensajeErrorLogin = "";
-                    cajaPasswordLogin.valor = "";
-                    ventana.pantalla = "Registro";
-                }
-            }
-        }
-        Text {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            color: Tema.colorPeligro
-            font.pixelSize: 11 * Tema.escala
-            text: ventana.resolverMensajeServidor(ventana.mensajeErrorLogin)
-            visible: ventana.mensajeErrorLogin !== ""
-        }
-        BotonContorno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_volver")
-            radioBorde: 999
-            onClicked: {
-                cajaPasswordLogin.valor = "";
-                ventana.pantalla = "Inicio";
-            }
-        }
-    }
-
-    // ── Pantalla Registro ────────────────────────────────────────────────
-    BarraSuperior {
-        id: barraRegistroMovil
-        visible: ventana.pantalla === "Registro"
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        textoCentro: Idioma.t("boton_crear_cuenta")
+    PantallaAcceso {
+        id: pantallaAcceso
+        readonly property var modos: ({ Login: "entrar", Registro: "crear", Recuperar: "recuperar", Codigo: "codigo" })
+        visible: modos[ventana.pantalla] !== undefined
+        anchors.fill: parent
+        Binding on modo { when: pantallaAcceso.visible; value: pantallaAcceso.modos[ventana.pantalla]; restoreMode: Binding.RestoreNone }
+        enviando: ventana.enviandoLogin
+        mensajeError: ventana.mensajeErrorLogin !== "" ? ventana.resolverMensajeServidor(ventana.mensajeErrorLogin) : ""
+        codigoNuevo: ventana.codigoRecuperacionNuevo
+        nombre: ventana.nombreJugador
+        guardarImagen: ventana.guardarImagen
+        onFallo: (clave) => ventana.mensajeErrorLogin = clave
+        onIrAModo: (cual) => ventana.pantalla = Object.keys(modos).find((p) => modos[p] === cual)
+        onCodigoVisto: ventana.pantalla = "Portada"
+        onAtras: { ventana.mensajeErrorLogin = ""; ventana.atras(); }
         onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
-    }
-    // Mismo motivo que areaContenidoLogin más arriba: Registro tiene aún
-    // más campos, así que se solaparía incluso peor con centerIn: parent.
-    Item {
-        id: areaContenidoRegistro
-        visible: ventana.pantalla === "Registro"
-        anchors.top: barraRegistroMovil.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-    }
-    Column {
-        visible: ventana.pantalla === "Registro"
-        anchors.centerIn: areaContenidoRegistro
-        spacing: 12 * Tema.escala
-        width: Math.min(280 * Tema.escala, ventana.width - 60 * Tema.escala)
-
-        MarcoHueco {
-            id: cajaUsuarioRegistro
-            width: parent.width
-            height: Math.max(Tema.tamanoMinTactil, 54 * Tema.escala)
-            radius: 10 * Tema.escala
-            activo: areaUsuarioRegistro.pressed
-            property string valor: ""
-            Text {
-                anchors.left: parent.left
-                anchors.leftMargin: 10 * Tema.escala
-                anchors.verticalCenter: parent.verticalCenter
-                text: cajaUsuarioRegistro.valor !== "" ? cajaUsuarioRegistro.valor : Idioma.t("placeholder_usuario_min3")
-                color: cajaUsuarioRegistro.valor !== "" ? Tema.colorTexto : Tema.colorTextoMuyTenue
-                font.pixelSize: 13 * Tema.escala
-                elide: Text.ElideRight
-                width: parent.width - 20 * Tema.escala
-            }
-            MouseArea {
-                id: areaUsuarioRegistro
-                anchors.fill: parent
-                onClicked: campoUsuarioRegistro.abrir(cajaUsuarioRegistro.valor)
-            }
-            CampoEmergente {
-                id: campoUsuarioRegistro
-                parent: Overlay.overlay
-                etiqueta: Idioma.t("placeholder_usuario")
-                onAceptado: (texto) => cajaUsuarioRegistro.valor = texto
-            }
-        }
-        MarcoHueco {
-            id: cajaPasswordRegistro
-            width: parent.width
-            height: Math.max(Tema.tamanoMinTactil, 54 * Tema.escala)
-            radius: 10 * Tema.escala
-            activo: areaPasswordRegistro.pressed
-            property string valor: ""
-            Text {
-                anchors.left: parent.left
-                anchors.leftMargin: 10 * Tema.escala
-                anchors.verticalCenter: parent.verticalCenter
-                text: cajaPasswordRegistro.valor !== "" ? "••••••••" : Idioma.t("placeholder_password_min8")
-                color: cajaPasswordRegistro.valor !== "" ? Tema.colorTexto : Tema.colorTextoMuyTenue
-                font.pixelSize: 13 * Tema.escala
-            }
-            MouseArea {
-                id: areaPasswordRegistro
-                anchors.fill: parent
-                onClicked: campoPasswordRegistro.abrir(cajaPasswordRegistro.valor)
-            }
-            CampoEmergente {
-                id: campoPasswordRegistro
-                parent: Overlay.overlay
-                etiqueta: Idioma.t("placeholder_password")
-                esPassword: true
-                onAceptado: (texto) => cajaPasswordRegistro.valor = texto
-            }
-        }
-        MarcoHueco {
-            id: cajaPasswordRegistroConfirmar
-            width: parent.width
-            height: Math.max(Tema.tamanoMinTactil, 54 * Tema.escala)
-            radius: 10 * Tema.escala
-            activo: areaPasswordRegistroConfirmar.pressed
-            property string valor: ""
-            Text {
-                anchors.left: parent.left
-                anchors.leftMargin: 10 * Tema.escala
-                anchors.verticalCenter: parent.verticalCenter
-                text: cajaPasswordRegistroConfirmar.valor !== "" ? "••••••••" : Idioma.t("placeholder_password_repetir")
-                color: cajaPasswordRegistroConfirmar.valor !== "" ? Tema.colorTexto : Tema.colorTextoMuyTenue
-                font.pixelSize: 13 * Tema.escala
-            }
-            MouseArea {
-                id: areaPasswordRegistroConfirmar
-                anchors.fill: parent
-                onClicked: campoPasswordRegistroConfirmar.abrir(cajaPasswordRegistroConfirmar.valor)
-            }
-            CampoEmergente {
-                id: campoPasswordRegistroConfirmar
-                parent: Overlay.overlay
-                etiqueta: Idioma.t("placeholder_password_repetir")
-                esPassword: true
-                onAceptado: (texto) => cajaPasswordRegistroConfirmar.valor = texto
-            }
-        }
-        BotonRelleno {
-            id: botonCrearCuentaMovil
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_crear_cuenta")
-            radioBorde: 999
-            // Siempre pulsable -- las mismas reglas mínimas que ya exige
-            // el servidor (username >= 3, password >= 8, ver
-            // AccountManager, la única autoridad real) se repiten aquí
-            // solo para dar el mensaje al instante, no para silenciar el
-            // botón: uno atenuado y mudo no distingue "te falta algo" de
-            // "esto está roto" (mismo criterio que en escritorio).
-            onClicked: {
-                if (cajaUsuarioRegistro.valor.length < 3) {
-                    ventana.mensajeErrorLogin = "error_usuario_corto";
-                    return;
-                }
-                if (cajaPasswordRegistro.valor.length < 8) {
-                    ventana.mensajeErrorLogin = "error_password_corta";
-                    return;
-                }
-                if (cajaPasswordRegistro.valor !== cajaPasswordRegistroConfirmar.valor) {
-                    ventana.mensajeErrorLogin = "error_passwords_no_coinciden";
-                    return;
-                }
-                ventana.mensajeErrorLogin = "";
-                // Ver el mismo comentario en el botón de Entrar.
-                ventana.decisionInicioTomada = false;
-                redcliente.registrar(ventana.servidorHost, ventana.servidorPuerto,
-                                     cajaUsuarioRegistro.valor, cajaPasswordRegistro.valor);
-            }
-        }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("enlace_iniciar_sesion")
-            color: Tema.colorAccent
-            font.pixelSize: 12 * Tema.escala
-            MouseArea {
-                anchors.fill: parent
-                onClicked: {
-                    ventana.mensajeErrorLogin = "";
-                    ventana.pantalla = "Login";
-                }
-            }
-        }
-        Text {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            color: Tema.colorPeligro
-            font.pixelSize: 11 * Tema.escala
-            text: ventana.resolverMensajeServidor(ventana.mensajeErrorLogin)
-            visible: ventana.mensajeErrorLogin !== ""
-        }
-        BotonContorno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_volver")
-            radioBorde: 999
-            onClicked: {
-                cajaPasswordRegistro.valor = "";
-                cajaPasswordRegistroConfirmar.valor = "";
-                ventana.pantalla = "Inicio";
-            }
-        }
+        // Entrar a propósito: la respuesta ya no es "tardía" y se atiende.
+        function pedir() { ventana.decisionInicioTomada = false; ventana.enviandoLogin = true; }
+        onIniciarSesion: (usuario, clave) => { pedir(); redcliente.iniciarSesion(ventana.servidorHost, ventana.servidorPuerto, usuario, clave); }
+        onCrearCuenta: (usuario, clave) => { pedir(); redcliente.registrar(ventana.servidorHost, ventana.servidorPuerto, usuario, clave); }
+        onRecuperar: (usuario, codigo, clave) => { pedir(); redcliente.recuperarPassword(ventana.servidorHost, ventana.servidorPuerto, usuario, codigo, clave); }
     }
 
-    // ── Riel de navegación (Salas/Ranking/Torneos/Social) ──────────────────
-    // Instancia única, visible solo en las 4 pantallas "hub" -- ver
-    // RielNavegacion.qml. Las demás pantallas (Inicio/Login/Registro/
-    // CrearSala/Lobby/Partida/Fin) no lo llevan.
-    RielNavegacion {
-        id: rielNavegacionMovil
-        visible: ["Salas", "Ranking", "Torneos", "Social", "Tienda", "Cuenta"].indexOf(ventana.pantalla) !== -1
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.bottom: parent.bottom
-        pantallaActual: ventana.pantalla
-        avisos: ({ "Social": ventana.solicitudesPendientes > 0, "Cuenta": ventana.logrosPorReclamar > 0 })
-        modoOffline: ventana.sesionOffline
-        onSeccionElegida: (nombre) => {
-            ventana.pantalla = nombre;
-            // Ver el comentario gemelo en qml/Main.qml.
-            if (nombre === "Salas" && ventana.sesionOffline) {
-                ventana.viendoGuardadas = true;
-                ventana.viendoPrivada = false;
-                redcliente.listarGuardadas(ventana.servidorHost, ventana.servidorPuerto);
-            }
-            if (nombre === "Ranking") {
-                // Elo por defecto al entrar (Fase M3 del port a móvil,
-                // 2026-09-01) -- mismo criterio que escritorio: mide
-                // habilidad, no dedicación, así que es la que de verdad
-                // importa, no la primera pestaña de la lista.
-                ventana.ordenRankingActual = 2;
-                redcliente.consultarRanking(ventana.servidorHost, ventana.servidorPuerto);
-                // Bug real reportado 2026-09-02: al reentrar en Ranking
-                // (tras haber bajado en la lista la vez anterior), el
-                // ListView conservaba el scroll a medias -- el 4º puesto
-                // quedaba pegado arriba y había que subir a mano para ver
-                // el podio. El Item de la pantalla nunca se destruye
-                // (solo cambia "visible"), así que contentY sobrevivía
-                // entre visitas -- se reinicia a mano al entrar. El reset
-                // real (el que importa, tras la respuesta del servidor)
-                // vive en reordenarRanking() -- este de aquí solo cubre
-                // el instante de reentrar con datos ya cargados de antes.
-                // anclarArriba=true reactiva el "pin" de contentY=0 (ver
-                // el comentario grande junto a listaRankingMovil) para
-                // esta visita nueva a la pantalla.
-                listaRankingMovil.anclarArriba = true;
-                Qt.callLater(() => { listaRankingMovil.contentY = listaRankingMovil.originY; });
-            }
-            if (nombre === "Social" && ventana.tokenSesion !== "") {
-                ventana.pestanaSocialActual = 0;
-                ventana.mensajeErrorSocial = "";
-                redcliente.listarAmigos(ventana.servidorHost, ventana.servidorPuerto);
-                // El resumen trae los avisos de no leídos: sin pedirlo al
-                // entrar se veían los de la última visita, aunque esos
-                // mensajes ya estuvieran leídos (visto 2026-09-10).
-                redcliente.listarResumenChats(ventana.servidorHost, ventana.servidorPuerto);
-            }
-            if (nombre === "Cuenta") {
-                // Fase M1 del port de progresión a móvil (2026-09-01, ver
-                // memoria qt_mobile_progression_port_plan) -- mismo
-                // criterio de reset-al-reentrar que Social en escritorio:
-                // siempre Perfil, no lo que se hubiera dejado a medias.
-                ventana.pestanaCuentaActual = 0;
-                ventana.mensajeErrorLogin = "";
-                if (ventana.tokenSesion !== "") {
-                    redcliente.consultarEstadisticas(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
-                    redcliente.consultarTienda(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
-                    redcliente.consultarLoadout(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
-                    redcliente.consultarLogros(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
-                }
-            }
-            if (nombre === "Torneos") {
-                ventana.mensajeTorneos = "";
-                // Refresca logros por si se reclamó algo desde otro
-                // dispositivo -- ya se pidió al iniciar sesión
-                // (pedirDatosDeCuenta()), esto solo lo pone al día.
-                // Estadísticas también -- Retos > Racha (docs/plan-retos-diario-racha.md)
-                // pinta el calendario de 7 días y el contador semanal del reto diario a
-                // partir de ahí, y necesitan llegar frescos al entrar en la pantalla.
-                if (ventana.tokenSesion !== "") {
-                    redcliente.consultarLogros(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
-                    redcliente.consultarEstadisticas(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
-                }
-            }
-            if (nombre === "Tienda") {
-                // Fase M2 del port de progresión a móvil (2026-09-01, ver
-                // memoria qt_mobile_progression_port_plan) -- mismo
-                // criterio de reset-al-reentrar, port directo del bloque
-                // gemelo de escritorio.
-                ventana.pestanaTiendaActual = 0;
-                ventana.mensajeTienda = "";
-                ventana.busquedaTienda = "";
-                if (ventana.tokenSesion !== "") {
-                    redcliente.consultarEstadisticas(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
-                    redcliente.consultarTienda(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
-                    redcliente.consultarLoadout(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
-                }
-            }
-        }
+    // ── Portada ──────────────────────────────────────────────────────────
+    Portada {
+        id: portada
+        visible: ventana.pantalla === "Portada"
+        animar: ventana.nivelAnimaciones > 0
+        anchors.fill: parent
+        tapete: ventana.miTapete
+        tapeteBorde: ventana.miTapeteBorde
+        fotoTapete: ventana.miTapete === "tapete_foto" ? ventana.fotoMiaMesa : ""
+        nombre: ventana.nombreJugador
+        nivel: ventana.progresoNivelActual.nivel
+        treboles: ventana.hayCuenta && !ventana.cargandoCuenta ? ventana.statsTreboles : -1
+        conCuenta: ventana.hayCuenta
+        cargando: ventana.cargandoCuenta
+        onRepartiendoChanged: modoJuego.setEscenaOcupada(repartiendo)
+        conRed: !ventana.sesionOffline
+        accountId: ventana.miAccountId
+        marco: ventana.hayCuenta ? Tema.marcoPorPartidasGanadas(ventana.statsPartidasGanadas, ventana.statsTieneMarcoBasico) : ""
+        loadout: ventana.hayCuenta ? redcliente.loadoutMarco : ({})
+        guardada: guardadasDisponibles.count > 0 ? guardadasDisponibles.get(0) : null
+        salasConSitio: ventana.salasConSitio
+        rachaDia: ventana.rachaDias
+        rachaCobrada: ventana.rachaCobrada
+        amigos: modeloAmigosConChat
+        amigosEnLinea: ventana.amigosEnLinea
+        retosDisponibles: torneosHabilitados && !ventana.retoDiarioCobrado
+        retoHoy: ventana.retoDeHoy
+        retoGanado: ventana.retoDeHoy.pendiente
+        avisoAmigos: ventana.solicitudesPendientes > 0
+        avisoCuenta: ventana.hayCuenta && ventana.statsCodigoDesde === 0
+        avisoLogros: ventana.logrosPorReclamar > 0
+        temporada: ventana.hayTemporada ? ventana.temporada : null
+        ahora: ventana.ahora
+        onVerTemporada: { pantallaTemporada.verActual(); ventana.irA("Temporada"); }
+        onSeguir: ventana.reanudar(guardadasDisponibles.get(0).archivo)
+        onJugarConBots: { ventana.salaConBots = true; ventana.mensajeErrorConexion = ""; ventana.pantalla = "CrearSala"; }
+        onVerSalas: ventana.irA("Salas")
+        onCrearMesa: { ventana.salaConBots = false; ventana.mensajeErrorConexion = ""; ventana.pantalla = "CrearSala"; }
+        onCobrarRacha: ventana.cobrarRacha()
+        onJugarRetoHoy: ventana.iniciarReto(ventana.retoDeHoy, ventana.retoDeHoy.guardado)
+        onCobrarRetoHoy: ventana.cobrarRetoDeHoy()
+        onSeccion: (nombre) => ventana.irA(nombre)
+        onAbrirAjustes: ventana.ajustesAbiertos = true
+        onCrearCuenta: { ventana.mensajeErrorLogin = ""; ventana.pantalla = "Registro"; }
     }
 
-    // ── Pantalla Salas ───────────────────────────────────────────────────
-    BarraSuperior {
-        id: barraSalasMovil
+    // ── Pantalla Salas (PantallaSalas.qml): aquí solo el cableado ────────
+    PantallaSalas {
         visible: ventana.pantalla === "Salas"
-        anchors.top: parent.top
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        textoCentro: ventana.sesionOffline ? Idioma.t("titulo_partida_local") : Idioma.t("titulo_salas_disponibles")
+        anchors.fill: parent
+        salas: salasDisponibles
+        guardadas: guardadasDisponibles
+        offline: ventana.sesionOffline
+        viendoGuardadas: ventana.viendoGuardadas
+        refrescandoSalas: ventana.refrescandoSalas
+        refrescandoGuardadas: ventana.refrescandoGuardadas
+        mensajeError: ventana.mensajeErrorConexion !== ""
+                      ? ventana.resolverMensajeServidor(ventana.mensajeErrorConexion) : ""
+
+        onCrearSalaPedido: {
+            ventana.salaConBots = false;
+            ventana.mensajeErrorConexion = "";
+            ventana.pantalla = "CrearSala";
+        }
+        onVerGuardadasPedido: (ver) => {
+            ventana.viendoGuardadas = ver;
+            if (ver) redcliente.listarGuardadas(ventana.servidorHost, ventana.servidorPuerto);
+        }
+        onAtras: ventana.atras()
+        onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
+        onRefrescarSalasPedido: {
+            ventana.refrescandoSalas = true;
+            redcliente.refrescarSalas(ventana.servidorHost, ventana.servidorPuerto);
+        }
+        onRefrescarGuardadasPedido: {
+            ventana.refrescandoGuardadas = true;
+            redcliente.listarGuardadas(ventana.servidorHost, ventana.servidorPuerto);
+        }
+        onAbrirSalaPedido: (salaId, nombre, conectados, esperados) =>
+            popupSala.abrir(salaId, nombre, conectados, esperados)
+        onReanudarPedido: (archivo) => ventana.reanudar(archivo)
+        onRenombrarGuardadaPedido: (archivo) => {
+            ventana.archivoARenombrar = archivo;
+            campoRenombrar.abrir(archivo.replace(/\.pok$/, ""));
+        }
+        onBorrarGuardadaPedido: (archivo) => redcliente.borrarGuardada(
+            ventana.servidorHost, ventana.servidorPuerto, archivo)
+        onUnirsePorCodigoPedido: (codigo) => ventana.unirse("", codigo)
+    }
+
+    // ── Pantalla Ranking (PantallaRanking.qml) ───────────────────────────
+    PantallaRanking {
+        id: pantallaRanking
+        visible: ventana.pantalla === "Ranking"
+        anchors.fill: parent
+        podio: ventana.rankingPodio
+        resto: rankingModel
+        orden: ventana.ordenRankingActual
+        temporada: ventana.hayTemporada ? ventana.temporada : null
+        conCuenta: ventana.hayCuenta
+        ahora: ventana.ahora
+        onVerTemporada: { pantallaTemporada.verActual(); ventana.irA("Temporada"); }
+        yo: ventana.nombreJugador
+        tituloDe: (codigo) => {
+            const objeto = codigo !== "" ? ventana.objetoTiendaPorCodigo(codigo) : null;
+            return objeto ? objeto.nombre : "";
+        }
+        onOrdenElegido: (indice) => { ventana.ordenRankingActual = indice; ventana.reordenarRanking(); }
+        onVerPerfil: (accountId) => popupPerfilJugador.abrir(accountId)
+        onAtras: ventana.atras()
         onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
     }
 
-    // Antes vivía dentro de un Column envolvente y las dos Rectangle de
-    // abajo (aviso de error / caja de salas) anclaban a "filaTabsSalasMovil.bottom"
-    // desde FUERA de ese Column -- Qt Quick solo permite anclar a un padre o
-    // a un hermano directo, nunca a un nieto de un hermano, así que ese
-    // anclaje quedaba indefinido y las dos Rectangle colapsaban arriba del
-    // todo, tapando la barra superior y esta misma fila (confirmado con una
-    // captura real). Ahora esta fila es hermana directa de esas dos
-    // Rectangle -- mismo padre, anclaje válido -- y ya no hace falta el
-    // Column (un único hijo no necesitaba layout).
-    Row {
-        id: filaTabsSalasMovil
-        visible: ventana.pantalla === "Salas"
-        anchors.horizontalCenter: parent.horizontalCenter
-        // El riel de navegación le come ancho por la izquierda -- sin
-        // este desplazamiento, "centrado en parent" quedaría descentrado
-        // respecto al hueco real disponible (mismo motivo que en el
-        // Column de Salas de escritorio, ver Main.qml de qml/).
-        anchors.horizontalCenterOffset: rielNavegacionMovil.width / 2
-        anchors.top: barraSalasMovil.bottom
-        anchors.topMargin: 22 * Tema.escala
-        // Mismo ancho que la caja de salas/guardadas de debajo (ver
-        // cajaSalasMovil más abajo) -- antes esta fila solo se centraba por
-        // el ancho implícito de sus hijos (SelectorPildoras se ajustaba al
-        // texto); SelectorSegmentado necesita un ancho explícito, ver el
-        // comentario largo en Main.qml de qml/ (mismo cambio ahí).
-        width: Math.min(560 * Tema.escala, ventana.width - 60 * Tema.escala)
-        spacing: 10 * Tema.escala
-        SelectorSegmentado {
-            id: tabsSalas
-            // Ver el comentario gemelo en qml/Main.qml: offline solo existe
-            // "Partidas guardadas", así que el selector sobra.
-            visible: !ventana.sesionOffline
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - botonCrearSalaMovil.width - parent.spacing
-            opciones: [Idioma.t("tab_salas_publicas"), Idioma.t("titulo_partidas_guardadas"), Idioma.t("tab_sala_privada")]
-            onElegido: (indice) => {
-                seleccionado = indice;
-                ventana.viendoGuardadas = indice === 1;
-                ventana.viendoPrivada = indice === 2;
-                if (ventana.viendoGuardadas)
-                    redcliente.listarGuardadas(ventana.servidorHost, ventana.servidorPuerto);
-            }
+    // ── La vitrina de la temporada (PantallaTemporada.qml) ───────────────
+    PantallaTemporada {
+        id: pantallaTemporada
+        visible: ventana.pantalla === "Temporada"
+        anchors.fill: parent
+        // Datos vivos: mientras la pantalla no se ve se queda con los últimos. Con un enlace
+        // normal, cada respuesta del servidor la rehacía entera a escondidas (200 ms en un
+        // móvil) y se notaba como un tirón en la que sí se ve. Lo mismo en Retos, Cuenta y Tienda.
+        Binding on temporada { when: ventana.pantalla === "Temporada"; value: ventana.temporada; restoreMode: Binding.RestoreNone }
+        ahora: ventana.ahora
+        conCuenta: ventana.hayCuenta
+        Binding on catalogo { when: ventana.pantalla === "Temporada"; value: ventana.tiendaCrudo; restoreMode: Binding.RestoreNone }
+        Binding on retos { when: ventana.pantalla === "Temporada"; value: ventana.retosTemporada; restoreMode: Binding.RestoreNone }
+        nombreJugador: ventana.nombreJugador
+        accountId: ventana.miAccountId
+        marco: ventana.marcoPropio
+        loadout: redcliente.loadoutMarco || ({})
+        treboles: ventana.hayCuenta ? ventana.statsTreboles : -1
+        onVista: (id) => redcliente.marcarTemporadaVista(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, id)
+        onPonerseTodo: (tema, puesto) => ventana.ponerseElPodio(tema, puesto)
+        onSeccion: (nombre, pestana) => {
+            ventana.irA(nombre);
+            if (nombre === "Tienda") ventana.pestanaTiendaActual = pestana;
+            if (nombre === "Torneos") pantallaRetos.verTemporada = true;
         }
-        BotonContorno {
-            id: botonCrearSalaMovil
-            anchors.verticalCenter: parent.verticalCenter
-            // "Crear sala nueva" se comía la barra en pantallas landscape
-            // compactas (rediseño 2026-08-28, ver el mockup) -- acortado a
-            // "+ Sala", el segmentado ya deja claro el contexto ("Salas").
-            text: ventana.sesionOffline ? Idioma.t("boton_partida_local_corto") : Idioma.t("boton_crear_sala_corto")
-            onClicked: {
-                ventana.mensajeErrorConexion = "";
-                ventana.pantalla = "CrearSala";
-            }
-        }
+        onAtras: ventana.atras()
+        onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
     }
 
-    // Aviso de error -- hermano directo de filaTabsSalasMovil (no anidado
-    // en ella ni en ningún Column). La caja de salas de abajo ancla su
-    // borde superior AQUÍ cuando está visible (en vez de a
-    // filaTabsSalasMovil directamente) para que las dos nunca se solapen:
-    // sin error, la caja sube a su sitio de siempre; con error, baja lo
-    // justo para dejarle hueco. Antes flotaba encima de la caja (tapándola
-    // un poco a propósito) -- el usuario prefiere que nunca se solapen.
-    Rectangle {
-        id: avisoErrorSalasMovil
-        visible: ventana.mensajeErrorConexion !== "" && ventana.pantalla === "Salas"
-        anchors.top: filaTabsSalasMovil.bottom
-        anchors.topMargin: 10 * Tema.escala
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.horizontalCenterOffset: rielNavegacionMovil.width / 2
-        width: Math.min(560 * Tema.escala, ventana.width - 60 * Tema.escala)
-        height: textoErrorSalasMovil.implicitHeight + 12 * Tema.escala
-        radius: 6 * Tema.escala
-        color: Qt.rgba(0, 0, 0, 0.6)
-        border.width: 1
-        border.color: Tema.colorPeligro
-
-        Text {
-            id: textoErrorSalasMovil
-            anchors.centerIn: parent
-            width: parent.width - 16 * Tema.escala
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            color: Tema.colorPeligro
-            font.pixelSize: 11 * Tema.escala
-            text: ventana.resolverMensajeServidor(ventana.mensajeErrorConexion)
-        }
+    // ── Pantalla Retos (PantallaRetos.qml) ───────────────────────────────
+    PantallaRetos {
+        id: pantallaRetos
+        visible: ventana.pantalla === "Torneos" && torneosHabilitados
+        anchors.fill: parent
+        Binding on escalera { when: ventana.pantalla === "Torneos"; value: ventana.escaleraRetos; restoreMode: Binding.RestoreNone }
+        Binding on escaleraTemporada { when: ventana.pantalla === "Torneos"; value: ventana.retosTemporada; restoreMode: Binding.RestoreNone }
+        temaTemporada: ventana.hayTemporada ? ventana.temporada.tema : ""
+        quedaTemporada: ventana.hayTemporada ? Temporadas.queda(ventana.temporada.termina, ventana.ahora) : ""
+        diario: ventana.retoDeHoy
+        diarioCobrado: ventana.retoDiarioCobrado
+        nombreManana: ventana.retosDiarios[(ventana.retoDiarioDeHoyIndice(1))].nombre
+        rachaDias: ventana.rachaDias
+        rachaCobrada: ventana.rachaCobrada
+        puedeReclamar: ventana.conectadoAlServidor && ventana.tokenSesion !== ""
+        permiteLocal: soportaLocal
+        treboles: ventana.hayCuenta ? ventana.statsTreboles : -1
+        mensaje: ventana.mensajeTorneos !== "" ? Idioma.t(ventana.mensajeTorneos) : ""
+        colorRareza: ventana.colorRareza
+        onJugar: (reto, continuar) => ventana.iniciarReto(reto, continuar)
+        onReclamar: (codigo) => ventana.reclamarReto(codigo)
+        onReclamarDiario: ventana.cobrarRetoDeHoy()
+        onCobrarRacha: ventana.cobrarRacha()
+        onAtras: ventana.atras()
+        onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
     }
-
-    // Caja de salas/guardadas -- hermana directa de filaTabsSalasMovil (no
-    // anidada dentro de ella ni de ningún Column). Ancla su borde superior
-    // al aviso de arriba SOLO si está visible -- ver el comentario largo
-    // ahí para el porqué del anclaje condicional.
-    Rectangle {
-        visible: ventana.pantalla === "Salas"
-        anchors.top: avisoErrorSalasMovil.visible ? avisoErrorSalasMovil.bottom : filaTabsSalasMovil.bottom
-        anchors.topMargin: avisoErrorSalasMovil.visible ? 10 * Tema.escala : 12 * Tema.escala
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.horizontalCenterOffset: rielNavegacionMovil.width / 2
-        width: Math.min(560 * Tema.escala, ventana.width - 60 * Tema.escala)
-        // Un poco más alta que antes (220 -> 248) -- las tarjetas nuevas
-        // necesitan algo más de aire que las filas finas de antes, pero
-        // sigue acotada: el alto es el recurso escaso en landscape corto
-        // (ver el comentario del riel), así que 3+ salas que no quepan
-        // hacen scroll dentro de la caja, no la agrandan sin límite.
-        height: 248 * Tema.escala
-        radius: 10 * Tema.escala
-        border.width: 1
-        border.color: Qt.rgba(0, 0, 0, 0.35)
-        // LISO, sin degradado ni textura de tapete (2026-09-09, pedido
-        // explícito). Es el caso de la regla general: esta caja es el
-        // FONDO sobre el que van las tarjetas de sala, y esas sí llevan su
-        // fieltro (ver tarjetaSalaMovilVisual). Fieltro sobre fieltro no
-        // deja que las tarjetas destaquen.
-        color: Tema.colorPanel
-
-            Text {
-                anchors.centerIn: parent
-                width: parent.width - 40 * Tema.escala
-                visible: !ventana.viendoGuardadas && !ventana.viendoPrivada && listaSalasMovil.count === 0
-                text: Idioma.t("vacio_sin_salas")
-                color: Tema.colorTextoTenue
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                font.pixelSize: 13 * Tema.escala
-            }
-            Text {
-                anchors.centerIn: parent
-                width: parent.width - 40 * Tema.escala
-                visible: ventana.viendoGuardadas && listaGuardadasMovil.count === 0
-                text: Idioma.t("vacio_sin_guardadas")
-                color: Tema.colorTextoTenue
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                font.pixelSize: 13 * Tema.escala
-            }
-
-            // Tarjetas en filas de 3 (rediseño 2026-08-28, ver el mockup
-            // aprobado), pero sobre un ListView de FILAS (cada delegate es
-            // una fila con hasta 3 tarjetas dentro, vía Repeater), NO un
-            // GridView -- GridView complicaba la rejilla sin necesidad real
-            // (Row+Repeater ya da 3 por fila) y además impide el header
-            // nativo del scroll -- ver el motivo real del bug de abajo
-            // (no era cosa de GridView en sí, la misma rotura reapareció en
-            // Guardadas -- que SIEMPRE fue ListView -- en cuanto llevaba el
-            // mismo envoltorio). CabeceraPullRefrescar necesita ser el
-            // header DIRECTO, sin envolver en un Column con nada más al
-            // lado (ver el comentario largo junto al header de Guardadas):
-            // su altura depende de contentY y da por hecho una altura de
-            // reposo EXACTAMENTE 0 -- cualquier otro hijo con altura fija
-            // en el mismo Column rompe esa invariante y el header se
-            // realimenta con la propia reposición de contentY (bug real,
-            // reportado dos veces: 2026-08-28). salasAgrupadasMovil se
-            // reconstruye junto con salasDisponibles, ver onSalasActualizadas.
-            ListView {
-                id: listaSalasMovil
-                visible: !ventana.viendoGuardadas && !ventana.viendoPrivada
-                anchors.fill: parent
-                anchors.margins: 10 * Tema.escala
-                clip: true
-                spacing: 8 * Tema.escala
-                model: salasAgrupadasMovil
-                header: CabeceraPullRefrescar {
-                    vista: listaSalasMovil
-                    refrescando: ventana.refrescandoSalas
-                    onRefrescar: {
-                        ventana.refrescandoSalas = true;
-                        redcliente.refrescarSalas(ventana.servidorHost, ventana.servidorPuerto);
-                    }
-                }
-                delegate: Row {
-                    id: filaDeSalasMovil
-                    required property var salas
-                    width: ListView.view.width
-                    spacing: 8 * Tema.escala
-                    // Sin botón "Unirse" aparte -- la tarjeta entera es el
-                    // objetivo táctil (de sobra por encima de
-                    // Tema.tamanoMinTactil), atenuada y sin toque si la
-                    // sala ya está llena.
-                    Repeater {
-                        model: filaDeSalasMovil.salas
-                        delegate: Item {
-                            id: tarjetaSalaMovil
-                            required property var modelData
-                            width: (filaDeSalasMovil.width - 2 * filaDeSalasMovil.spacing) / 3
-                            height: 78 * Tema.escala
-                            opacity: tarjetaSalaMovil.modelData.conectados < tarjetaSalaMovil.modelData.esperados ? 1.0 : 0.55
-
-                            // "Ficha de casino" (2026-09-02, pedido
-                            // explícito: "aplicar el mismo estilo a los
-                            // amigos y salas") -- sombra desplazada
-                            // barata, SIN escalar. Item envolvente nuevo
-                            // (antes tarjetaSalaMovil era el Rectangle
-                            // raíz) solo para poder meter esto detrás.
-                            Rectangle {
-                                anchors.fill: parent
-                                anchors.topMargin: 3 * Tema.escala
-                                radius: 8 * Tema.escala
-                                color: "black"
-                                opacity: 0.35
-                            }
-
-                            Rectangle {
-                                id: tarjetaSalaMovilVisual
-                                anchors.fill: parent
-                                radius: 8 * Tema.escala
-                                border.width: 1.2
-                                border.color: Qt.rgba(0, 0, 0, 0.4)
-                                gradient: Gradient {
-                                    GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.65) }
-                                    GradientStop { position: 0.18; color: Qt.lighter(Tema.colorPanel, 1.4) }
-                                    GradientStop { position: 1.0; color: Tema.colorPanel }
-                                }
-                                // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-                                layer.enabled: true
-                                layer.effect: ShaderEffect {
-                                    property variant source
-                                    property real amplitud: 30.0
-                                    fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                                }
-                                scale: areaUnirseSalaMovil.pressed ? 0.97 : 1.0
-                                Behavior on scale { NumberAnimation { duration: 100 } }
-
-                                // Hilo dorado por dentro del bisel exterior
-                                // -- el "doble bisel" de ficha de casino.
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: 2 * Tema.escala
-                                    radius: parent.radius - 2 * Tema.escala
-                                    color: "transparent"
-                                    border.width: 1
-                                    border.color: Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b, 0.18)
-                                }
-
-                            Column {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.margins: 8 * Tema.escala
-                                spacing: 4 * Tema.escala
-                                Text {
-                                    width: parent.width
-                                    elide: Text.ElideRight
-                                    text: tarjetaSalaMovil.modelData.nombre !== "" ? tarjetaSalaMovil.modelData.nombre : tarjetaSalaMovil.modelData.id
-                                    color: Tema.colorTexto
-                                    font.bold: true
-                                    font.pixelSize: 12 * Tema.escala
-                                }
-                                Row {
-                                    width: parent.width
-                                    spacing: 6 * Tema.escala
-                                    Rectangle {
-                                        id: pistaOcupacionMovil
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: parent.width - textoOcupacionMovil.width - parent.spacing
-                                        height: 4 * Tema.escala
-                                        radius: height / 2
-                                        color: Qt.rgba(1, 1, 1, 0.08)
-                                        Rectangle {
-                                            width: pistaOcupacionMovil.width * (tarjetaSalaMovil.modelData.esperados > 0
-                                                       ? Math.min(1.0, tarjetaSalaMovil.modelData.conectados / tarjetaSalaMovil.modelData.esperados) : 0)
-                                            height: parent.height
-                                            radius: height / 2
-                                            color: Tema.colorAccent
-                                        }
-                                    }
-                                    Text {
-                                        id: textoOcupacionMovil
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: tarjetaSalaMovil.modelData.conectados + "/" + tarjetaSalaMovil.modelData.esperados
-                                        color: Tema.colorTextoTenue
-                                        font.pixelSize: 9 * Tema.escala
-                                    }
-                                }
-                            }
-                            MouseArea {
-                                id: areaUnirseSalaMovil
-                                anchors.fill: parent
-                                // Abre la pantalla previa (Unirse / Observar); ya no une directo.
-                                onClicked: popupSalaMovil.abrir(tarjetaSalaMovil.modelData.id, tarjetaSalaMovil.modelData.nombre, tarjetaSalaMovil.modelData.conectados, tarjetaSalaMovil.modelData.esperados)
-                            }
-                            }
-                        }
-                    }
-                }
-            }
-
-            ListView {
-                id: listaGuardadasMovil
-                visible: ventana.viendoGuardadas
-                anchors.fill: parent
-                anchors.margins: 10 * Tema.escala
-                clip: true
-                spacing: 8 * Tema.escala
-                model: guardadasDisponibles
-                // SIN envolver en un Column con una pista de texto al lado
-                // -- eso le daba al header una altura de reposo != 0 (antes
-                // era EXACTAMENTE 0 sin arrastrar), y esa invariante es de
-                // lo que depende CabeceraPullRefrescar para no
-                // realimentarse con la propia reposición de contentY al
-                // animar su cierre -- mismo bug que en Salas, reportado de
-                // nuevo aquí 2026-08-28 (la causa real nunca fue GridView
-                // en sí, sino este envoltorio, que Salas ya perdió al
-                // reestructurarse en filas).
-                header: CabeceraPullRefrescar {
-                    vista: listaGuardadasMovil
-                    refrescando: ventana.refrescandoGuardadas
-                    onRefrescar: {
-                        ventana.refrescandoGuardadas = true;
-                        redcliente.listarGuardadas(ventana.servidorHost, ventana.servidorPuerto);
-                    }
-                }
-                delegate: Rectangle {
-                    id: filaGuardadaMovil
-                    required property string archivo
-                    required property string fecha
-                    required property int humanos
-                    required property int bots
-                    property bool confirmandoBorrado: false
-                    width: ListView.view.width
-                    // Manda el BOTÓN y la fila crece a su alrededor, no al
-                    // revés: si la fila fijara el alto y el botón se metiera
-                    // dentro, con Tema.escala > 1 el botón bajaría del suelo
-                    // táctil de 44px. Los 16 de sobra son la holgura que
-                    // impide que el canto del botón se confunda con el de la
-                    // tarjeta (ver filaAccionesGuardadaMovil).
-                    readonly property real altoBotonFila: Math.max(Tema.tamanoMinTactil,
-                                                                   34 * Tema.escala)
-                    height: altoBotonFila + 16 * Tema.escala
-                    radius: 8 * Tema.escala
-                    border.width: 1
-                    border.color: Qt.rgba(0, 0, 0, 0.35)
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.4) }
-                        GradientStop { position: 1.0; color: Tema.colorPanel }
-                    }
-                    // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-                    layer.enabled: true
-                    layer.effect: ShaderEffect {
-                        property variant source
-                        property real amplitud: 30.0
-                        fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                    }
-
-                    Column {
-                        anchors.left: parent.left
-                        anchors.right: filaAccionesGuardadaMovil.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 12 * Tema.escala
-                        anchors.rightMargin: 10 * Tema.escala
-                        Text {
-                            width: parent.width
-                            elide: Text.ElideRight
-                            text: filaGuardadaMovil.archivo
-                            color: Tema.colorTexto
-                            font.pixelSize: 13 * Tema.escala
-                        }
-                        Text {
-                            width: parent.width
-                            elide: Text.ElideRight
-                            text: Idioma.tf("guardada_detalle",
-                                            [filaGuardadaMovil.fecha, filaGuardadaMovil.humanos, filaGuardadaMovil.bots])
-                            color: Tema.colorTextoTenue
-                            font.pixelSize: 11 * Tema.escala
-                        }
-                    }
-                    // Los tres botones con alto EXPLÍCITO, metido respecto del
-                    // de la fila (2026-09-09). Antes cogían su alto
-                    // implícito, que con Tema.escala > 1 crecía hasta
-                    // coincidir exactamente con el de la tarjeta: sus
-                    // bordes de arriba y abajo caían justo sobre el canto
-                    // de la tarjeta y el botón se leía como dos rayas
-                    // verticales sueltas a los lados del texto (bug real
-                    // reportado con capturas: "los botones en las filas de
-                    // guardados se ven extraños").
-                    Row {
-                        id: filaAccionesGuardadaMovil
-                        readonly property real altoBoton: filaGuardadaMovil.altoBotonFila
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.rightMargin: 10 * Tema.escala
-                        spacing: 6 * Tema.escala
-                        BotonRelleno {
-                            anchors.verticalCenter: parent.verticalCenter
-                            height: filaAccionesGuardadaMovil.altoBoton
-                            text: Idioma.t("boton_reanudar")
-                            onClicked: ventana.reanudar(filaGuardadaMovil.archivo)
-                        }
-                        BotonContorno {
-                            anchors.verticalCenter: parent.verticalCenter
-                            height: filaAccionesGuardadaMovil.altoBoton
-                            // Texto en vez de "✎": ese glifo (y "🗑" abajo)
-                            // no está ni en EBGaramond ni en el font de
-                            // sistema de este build de Android -- se veía
-                            // un cuadrado/tofu en vez del símbolo.
-                            text: Idioma.t("boton_renombrar")
-                            onClicked: {
-                                ventana.archivoARenombrar = filaGuardadaMovil.archivo;
-                                campoRenombrarMovil.abrir(filaGuardadaMovil.archivo.replace(/\.pok$/, ""));
-                            }
-                        }
-                        BotonContorno {
-                            anchors.verticalCenter: parent.verticalCenter
-                            height: filaAccionesGuardadaMovil.altoBoton
-                            text: filaGuardadaMovil.confirmandoBorrado ? Idioma.t("boton_confirmar_borrado") : Idioma.t("boton_borrar")
-                            colorBorde: Tema.colorPeligro
-                            onClicked: {
-                                if (filaGuardadaMovil.confirmandoBorrado) {
-                                    redcliente.borrarGuardada(ventana.servidorHost, ventana.servidorPuerto,
-                                                              filaGuardadaMovil.archivo);
-                                } else {
-                                    filaGuardadaMovil.confirmandoBorrado = true;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Pestaña "Sala privada" -- campo "de mentira" que abre
-            // CampoEmergente (mismo patrón que el nombre de sala en
-            // CrearSala) más un botón "Unirse", en vez de la lista de
-            // salas/guardadas. Vive en la misma caja para no tener que
-            // duplicar tamaño/posición -- solo cambia qué contenido enseña.
-            Column {
-                anchors.centerIn: parent
-                visible: ventana.viendoPrivada
-                spacing: 14 * Tema.escala
-                width: parent.width - 60 * Tema.escala
-
-                MarcoHueco {
-                    id: cajaCodigoPrivadoMovil
-                    width: parent.width
-                    height: Math.max(Tema.tamanoMinTactil, 54 * Tema.escala)
-                    radius: 10 * Tema.escala
-                    activo: areaCodigoPrivado.pressed
-                    property string valor: ""
-                    Text {
-                        anchors.centerIn: parent
-                        text: cajaCodigoPrivadoMovil.valor !== "" ? cajaCodigoPrivadoMovil.valor : Idioma.t("placeholder_codigo_sala")
-                        color: cajaCodigoPrivadoMovil.valor !== "" ? Tema.colorTexto : Tema.colorTextoMuyTenue
-                        font.pixelSize: 14 * Tema.escala
-                    }
-                    MouseArea {
-                        id: areaCodigoPrivado
-                        anchors.fill: parent
-                        onClicked: campoCodigoPrivadoMovil.abrir(cajaCodigoPrivadoMovil.valor)
-                    }
-                    CampoEmergente {
-                        id: campoCodigoPrivadoMovil
-                        parent: Overlay.overlay
-                        etiqueta: Idioma.t("placeholder_codigo_sala")
-                        maxLongitud: 6
-                        onAceptado: (texto) => cajaCodigoPrivadoMovil.valor = texto.toUpperCase()
-                    }
-                }
-                BotonRelleno {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: Idioma.t("boton_unirse")
-                    enabled: cajaCodigoPrivadoMovil.valor !== ""
-                    opacity: enabled ? 1.0 : 0.5
-                    onClicked: ventana.unirse("", cajaCodigoPrivadoMovil.valor)
-                }
-            }
-        }
-
-    // ── Pantalla Ranking: ranking global de verdad (ver AccountManager::
-    // obtenerRanking() en el servidor -- solo cuentas con ≥10 partidas
-    // jugadas). Torneos/Social sí siguen siendo placeholder, ver más abajo.
     BarraSuperior {
-        id: barraRankingMovil
-        visible: ventana.pantalla === "Ranking"
-        anchors.top: parent.top
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        textoCentro: Idioma.t("titulo_ranking_global")
-        onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
-    }
-    // Selector + botón de info FIJOS, fuera del área que scrollea --
-    // mismo criterio que cabeceraCuenta/cabeceraTienda ("el selector de
-    // pestaña arriba tiene que quedarse, el contenido baja"). Sin el
-    // aviso textual de arriba (pedido explícito 2026-09-02: "quitar el
-    // aviso textual de arriba y recolocar el boton de informacion, asi
-    // subimos el slider y ganamos altura") -- el botón "i" vuelve a
-    // vivir junto al propio selector, mismo sitio de antes de la Fase M3.
-    Row {
-        id: cabeceraRankingMovil
-        visible: ventana.pantalla === "Ranking"
-        anchors.top: barraRankingMovil.bottom
-        anchors.topMargin: 12 * Tema.escala
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        spacing: 10 * Tema.escala
-
-        SelectorSegmentado {
-            id: tabsRankingMovil
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - iconoInfoRankingMovil.width - parent.spacing
-            opciones: [Idioma.t("tab_mas_victorias"), Idioma.t("tab_mejor_ratio"), Idioma.t("orden_elo")]
-            seleccionado: ventana.ordenRankingActual
-            onElegido: (indice) => {
-                ventana.ordenRankingActual = indice;
-                ventana.reordenarRanking();
-            }
-        }
-        // Desplegable flotante: qué hace que una partida "cuente" no es
-        // obvio a simple vista (umbral antifarm, ver popupInfoRankingMovil
-        // más abajo) -- mismo motivo que en escritorio.
-        Rectangle {
-            id: iconoInfoRankingMovil
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(22 * Tema.escala, Tema.tamanoMinTactil * 0.5)
-            height: width
-            radius: width / 2
-            color: "transparent"
-            border.width: 1.2
-            border.color: Tema.colorTextoMuyTenue
-            Text {
-                anchors.centerIn: parent
-                text: "i"
-                font.italic: true
-                font.bold: true
-                font.pixelSize: 12 * Tema.escala
-                color: Tema.colorTextoMuyTenue
-            }
-            MouseArea {
-                anchors.fill: parent
-                onClicked: popupInfoRankingMovil.open()
-            }
-        }
-    }
-
-    Popup {
-        id: popupInfoRankingMovil
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        width: Math.min(340 * Tema.escala, (parent ? parent.width : 340) - 40 * Tema.escala)
-        padding: 18 * Tema.escala
-
-        background: Rectangle {
-            color: Tema.colorPanel
-            radius: 12 * Tema.escala
-            border.width: 1
-            border.color: Tema.colorAccent
-        }
-
-        contentItem: Column {
-            spacing: 10 * Tema.escala
-            Text {
-                width: parent.width
-                text: Idioma.t("popup_ranking_titulo")
-                color: Tema.colorTexto
-                font.family: Tema.fuenteElegante
-                font.bold: true
-                font.pixelSize: 14 * Tema.escala
-                wrapMode: Text.WordWrap
-            }
-            Text {
-                width: parent.width
-                text: Idioma.t("popup_ranking_texto1")
-                color: Tema.colorTextoTenue
-                font.pixelSize: 11 * Tema.escala
-                wrapMode: Text.WordWrap
-            }
-            Text {
-                width: parent.width
-                text: Idioma.t("popup_ranking_texto2")
-                color: Tema.colorTextoTenue
-                font.pixelSize: 11 * Tema.escala
-                wrapMode: Text.WordWrap
-            }
-            Text {
-                width: parent.width
-                text: Idioma.t("popup_ranking_texto3")
-                color: Tema.colorTextoTenue
-                font.pixelSize: 11 * Tema.escala
-                wrapMode: Text.WordWrap
-            }
-            Text {
-                width: parent.width
-                text: Idioma.t("popup_ranking_texto4")
-                color: Tema.colorTextoTenue
-                font.pixelSize: 11 * Tema.escala
-                wrapMode: Text.WordWrap
-            }
-        }
-    }
-    // Podio + lista, TODO scrolleable como un único conjunto -- mismo
-    // criterio ya fijado en escritorio (2026-09-01, "que sea scrolleable
-    // en su conjunto"). El panel no tiene altura fija, llena el resto de
-    // la pantalla bajo cabeceraRankingMovil; el podio vive en
-    // ListView.header, así que se desplaza junto con las filas.
-    Rectangle {
-        visible: ventana.pantalla === "Ranking"
-        anchors.top: cabeceraRankingMovil.bottom
-        anchors.topMargin: 8 * Tema.escala
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 16 * Tema.escala
-        radius: 8 * Tema.escala
-        color: Tema.colorPanel
-        border.width: 1
-        border.color: Tema.colorBorde
-
-        Text {
-            anchors.centerIn: parent
-            width: parent.width - 40 * Tema.escala
-            visible: rankingModel.count === 0 && ventana.rankingPodio.length === 0
-            text: Idioma.t("vacio_ranking")
-            color: Tema.colorTextoTenue
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            font.pixelSize: 12 * Tema.escala
-        }
-
-        ListView {
-            id: listaRankingMovil
-            // rankingPodio.length===3 en el OR -- con exactamente 3
-            // cuentas en el ranking el header (podio) debe seguir
-            // viéndose aunque rankingModel esté vacío.
-            visible: rankingModel.count > 0 || ventana.rankingPodio.length === 3
-            anchors.fill: parent
-            anchors.margins: 12 * Tema.escala
-            clip: true
-            spacing: 6 * Tema.escala
-            model: rankingModel
-            // Bug real reportado 2026-09-02, CUARTO Y QUINTO intento --
-            // mismo mecanismo que escritorio, ver el comentario grande
-            // junto a listaRanking allí: los resets puntuales (sin
-            // importar EN QUÉ MOMENTO se disparen) pueden perder la
-            // carrera contra la compensación interna de Flickable cuando
-            // el contenido crece por encima de lo visible (la cabecera-
-            // podio pasando de invisible a visible de golpe). En vez de
-            // adivinar el momento otra vez, esto FIJA contentY al INICIO en
-            // cada cambio real de contentHeight hasta que el usuario
-            // mueva la lista de verdad. OJO: con un `header`, el inicio NO es
-            // contentY=0 sino `originY` (= -alto de la cabecera); fijar 0 pasa
-            // de largo el podio (causa real, medida el 2026-09-20 en escritorio).
-            property bool anclarArriba: true
-            onContentHeightChanged: if (anclarArriba) contentY = originY
-            onMovementStarted: anclarArriba = false
-            onFlickStarted: anclarArriba = false
-            header: Column {
-                id: cabeceraListaRankingMovil
-                width: parent ? parent.width : 0
-                spacing: 12 * Tema.escala
-                // Bug real reportado 2026-09-02, TERCER intento -- los dos
-                // anteriores adivinaban EN QUÉ MOMENTO del ciclo de JS
-                // resetear el scroll (mismo tick, luego Qt.callLater) y
-                // los dos fallaron -- estaban resolviendo el problema
-                // equivocado. Esto SÍ ataca la causa real: el alto de esta
-                // Column cambia de golpe cuando el podio aparece/
-                // desaparece (Column excluye del layout a los hijos
-                // invisibles), y ESE cambio de alto es lo que descoloca a
-                // ListView -- no importa cuándo se rellene el modelo, lo
-                // que importa es cuándo cambia el alto de la cabecera.
-                // Reaccionar directamente a ESE evento, en vez de intentar
-                // adivinar el momento adecuado en otro sitio.
-                onHeightChanged: Qt.callLater(() => { listaRankingMovil.contentY = listaRankingMovil.originY; })
-
-                // ── Podio: top 3 de la pestaña activa -- mismo diseño ya
-                // validado en escritorio (avatar grande + placa numérica,
-                // sin insignia nueva -- ver memoria
-                // qt_progression_review_2026_09_01). Avatares algo más
-                // pequeños que escritorio (84/66 en vez de 96/76) para
-                // caber con más margen en landscape móvil.
-                Row {
-                    visible: ventana.rankingPodio.length === 3
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 20 * Tema.escala
-                    Repeater {
-                        model: 3
-                        delegate: Column {
-                            id: columnaPodioMovil
-                            required property int index
-                            readonly property int idxFila: [1, 0, 2][columnaPodioMovil.index]
-                            readonly property var fila: ventana.rankingPodio.length === 3
-                                                         ? ventana.rankingPodio[columnaPodioMovil.idxFila] : null
-                            readonly property bool esPrimero: columnaPodioMovil.idxFila === 0
-                            readonly property real tamanoAvatar: (columnaPodioMovil.esPrimero ? 84 : 66) * Tema.escala
-                            readonly property color colorPuesto: ventana.colorRareza(
-                                !columnaPodioMovil.fila ? "" :
-                                columnaPodioMovil.fila.posicion === 1 ? "oro" :
-                                columnaPodioMovil.fila.posicion === 2 ? "plata" : "bronce")
-                            spacing: 5 * Tema.escala
-
-                            Item {
-                                id: envolturaAvatarPodioMovil
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: columnaPodioMovil.tamanoAvatar * 2.1
-                                height: width
-                                Avatar {
-                                    anchors.centerIn: parent
-                                    letra: columnaPodioMovil.fila && columnaPodioMovil.fila.username.length > 0
-                                           ? columnaPodioMovil.fila.username.charAt(0).toUpperCase() : "?"
-                                    accountId: columnaPodioMovil.fila ? parseInt(columnaPodioMovil.fila.accountId) : 0
-                                    tamano: columnaPodioMovil.tamanoAvatar
-                                    marco: columnaPodioMovil.fila
-                                           ? Tema.marcoPorPartidasGanadas(columnaPodioMovil.fila.partidasGanadas,
-                                                                           columnaPodioMovil.fila.tieneMarcoBasico)
-                                           : "ninguno"
-                                    textura: columnaPodioMovil.fila ? columnaPodioMovil.fila.textura : ""
-                                    efecto: columnaPodioMovil.fila ? columnaPodioMovil.fila.efecto : ""
-                                    decoracionLateral1: columnaPodioMovil.fila ? columnaPodioMovil.fila.decoracionLateral1 : ""
-                                    decoracionLateral2: columnaPodioMovil.fila ? columnaPodioMovil.fila.decoracionLateral2 : ""
-                                    decoracionSuperior: columnaPodioMovil.fila ? columnaPodioMovil.fila.decoracionSuperior : ""
-                                    acabadoLateral1: columnaPodioMovil.fila ? columnaPodioMovil.fila.acabadoLateral1 : ""
-                                    acabadoLateral2: columnaPodioMovil.fila ? columnaPodioMovil.fila.acabadoLateral2 : ""
-                                    acabadoSuperior: columnaPodioMovil.fila ? columnaPodioMovil.fila.acabadoSuperior : ""
-                                }
-                                // Tocar el avatar abre el perfil público --
-                                // pedido explícito 2026-09-02 ("importante"),
-                                // el podio se había quedado sin esto aunque
-                                // la lista normal de abajo ya lo tenía.
-                                MouseArea {
-                                    anchors.fill: parent
-                                    enabled: columnaPodioMovil.fila !== null
-                                    onClicked: popupPerfilJugador.abrir(columnaPodioMovil.fila.accountId)
-                                }
-                                // Placa de puesto -- mismo lenguaje que el
-                                // disco "D" de dealer en Asiento.qml,
-                                // offset desde el CENTRO del envolvente
-                                // (no la esquina del Item 2.1x de sobra).
-                                Rectangle {
-                                    width: 20 * Tema.escala
-                                    height: width
-                                    radius: width / 2
-                                    x: envolturaAvatarPodioMovil.width / 2 + columnaPodioMovil.tamanoAvatar * 0.30 - width / 2
-                                    y: envolturaAvatarPodioMovil.height / 2 + columnaPodioMovil.tamanoAvatar * 0.30 - height / 2
-                                    color: columnaPodioMovil.colorPuesto
-                                    border.width: 1.5
-                                    border.color: Tema.colorFondo
-                                    z: 10
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: columnaPodioMovil.fila ? (columnaPodioMovil.fila.posicion + "") : ""
-                                        font.bold: true
-                                        font.family: Tema.fuenteElegante
-                                        font.pixelSize: 10 * Tema.escala
-                                        color: Tema.colorFondo
-                                    }
-                                }
-                            }
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: 110 * Tema.escala
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                text: columnaPodioMovil.fila ? columnaPodioMovil.fila.username : ""
-                                font.bold: true
-                                color: Tema.colorTexto
-                                font.pixelSize: 12 * Tema.escala
-                            }
-                            CajaTitulo {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                readonly property var infoTitulo: columnaPodioMovil.fila
-                                    ? ventana.objetoTiendaPorCodigo(columnaPodioMovil.fila.titulo || "") : null
-                                nombre: infoTitulo ? infoTitulo.nombre : ""
-                                colorTier: ventana.colorRareza(infoTitulo ? infoTitulo.rareza : "")
-                            }
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: !columnaPodioMovil.fila ? ""
-                                      : ventana.ordenRankingActual === 2 ? Idioma.tf("podio_stat_elo", [columnaPodioMovil.fila.elo])
-                                      : ventana.ordenRankingActual === 1
-                                        ? Idioma.tf("podio_stat_ratio",
-                                              [Math.round(100 * columnaPodioMovil.fila.partidasGanadas / columnaPodioMovil.fila.partidasJugadas)])
-                                        : Idioma.tf("podio_stat_victorias", [columnaPodioMovil.fila.partidasGanadas])
-                                color: Tema.colorTextoTenue
-                                font.pixelSize: 10 * Tema.escala
-                            }
-                        }
-                    }
-                }
-                Rectangle {
-                    visible: ventana.rankingPodio.length === 3
-                    width: parent.width
-                    height: 1
-                    color: Qt.rgba(0, 0, 0, 0.25)
-                }
-                Row {
-                    width: parent.width
-                    height: 20 * Tema.escala
-                    Text {
-                        width: 28 * Tema.escala
-                        text: "#"
-                        color: Tema.colorTextoMuyTenue
-                        font.pixelSize: 9 * Tema.escala
-                    }
-                    Text {
-                        width: parent.width - 28 * Tema.escala - 160 * Tema.escala
-                        text: Idioma.t("header_jugador")
-                        color: Tema.colorTextoMuyTenue
-                        font.pixelSize: 9 * Tema.escala
-                    }
-                    Text {
-                        width: 80 * Tema.escala
-                        horizontalAlignment: Text.AlignRight
-                        text: ventana.ordenRankingActual === 2 ? Idioma.t("header_elo") : Idioma.t("header_ganadas")
-                        color: Tema.colorTextoMuyTenue
-                        font.pixelSize: 9 * Tema.escala
-                    }
-                    Text {
-                        width: 80 * Tema.escala
-                        horizontalAlignment: Text.AlignRight
-                        text: ventana.ordenRankingActual === 2 ? Idioma.t("header_partidas") : Idioma.t("header_ratio")
-                        color: Tema.colorTextoMuyTenue
-                        font.pixelSize: 9 * Tema.escala
-                    }
-                }
-            }
-            delegate: Item {
-                id: filaRankingMovil
-                required property int accountId
-                required property string username
-                required property int partidasJugadas
-                required property int partidasGanadas
-                required property int elo
-                required property int posicion
-                required property bool tieneMarcoBasico
-                required property int index
-                // Decoraciones del avatar (2026-10-02) -- mismo bug/arreglo
-                // que escritorio, ver su comentario gemelo.
-                required property string textura
-                required property string efecto
-                required property string decoracionLateral1
-                required property string decoracionLateral2
-                required property string decoracionSuperior
-                required property string acabadoLateral1
-                required property string acabadoLateral2
-                required property string acabadoSuperior
-                readonly property bool esUsuarioPropio:
-                    username.toLowerCase() === ventana.nombreJugador.toLowerCase()
-                width: ListView.view.width
-                height: Math.max(Tema.tamanoMinTactil, 56 * Tema.escala)
-
-                // "Ficha de casino" (2026-09-16, pedido explícito: mismo
-                // estilo que el resto de la app) -- mismo patrón que
-                // celdaAmigoMovil/tarjetaSalaMovil: sombra desplazada
-                // barata SIN escalar.
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.topMargin: 3 * Tema.escala
-                    radius: 8 * Tema.escala
-                    color: "black"
-                    opacity: 0.35
-                }
-
-                Rectangle {
-                    id: tarjetaFilaMovil
-                    anchors.fill: parent
-                    radius: 8 * Tema.escala
-                    border.width: filaRankingMovil.esUsuarioPropio ? 1.5 : 1.2
-                    border.color: filaRankingMovil.esUsuarioPropio ? Tema.colorAccent : Qt.rgba(0, 0, 0, 0.4)
-                    gradient: Gradient {
-                        GradientStop {
-                            position: 0.0
-                            color: filaRankingMovil.esUsuarioPropio
-                                   ? Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b, 0.22)
-                                   : Qt.lighter(Tema.colorPanel, 1.65)
-                        }
-                        GradientStop {
-                            position: 0.18
-                            color: filaRankingMovil.esUsuarioPropio
-                                   ? Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b, 0.14)
-                                   : Qt.lighter(Tema.colorPanel, 1.4)
-                        }
-                        GradientStop {
-                            position: 1.0
-                            color: filaRankingMovil.esUsuarioPropio
-                                   ? Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b, 0.08)
-                                   : Tema.colorPanel
-                        }
-                    }
-                    // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-                    layer.enabled: true
-                    layer.effect: ShaderEffect {
-                        property variant source
-                        property real amplitud: 30.0
-                        fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                    }
-
-                    // Hilo dorado por dentro del bisel exterior -- el
-                    // "doble bisel" de ficha de casino.
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 2 * Tema.escala
-                        radius: parent.radius - 2 * Tema.escala
-                        color: "transparent"
-                        border.width: 1
-                        border.color: Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b,
-                                               filaRankingMovil.esUsuarioPropio ? 0.35 : 0.18)
-                    }
-
-                    Row {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10 * Tema.escala
-                        anchors.rightMargin: 10 * Tema.escala
-                        Text {
-                            width: 28 * Tema.escala
-                            anchors.verticalCenter: parent.verticalCenter
-                            // "posicion", no "index+1" -- el top 3 ya no vive
-                            // en este modelo (ver el podio de arriba).
-                            text: filaRankingMovil.posicion + ""
-                            font.family: Tema.fuenteElegante
-                            color: Tema.colorTextoTenue
-                            font.pixelSize: 14 * Tema.escala
-                        }
-                        Row {
-                            width: filaRankingMovil.width - 28 * Tema.escala - 160 * Tema.escala - 20 * Tema.escala
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 8 * Tema.escala
-                            Avatar {
-                                anchors.verticalCenter: parent.verticalCenter
-                                letra: filaRankingMovil.username.length > 0 ? filaRankingMovil.username.charAt(0).toUpperCase() : "?"
-                                accountId: filaRankingMovil.accountId
-                                // Decoraciones añadidas 2026-10-02 (pedido
-                                // explícito: igual que en Social, no solo el
-                                // podio) -- mismo criterio que escritorio.
-                                tamano: 34 * Tema.escala
-                                marco: Tema.marcoPorPartidasGanadas(filaRankingMovil.partidasGanadas, filaRankingMovil.tieneMarcoBasico)
-                                textura: filaRankingMovil.textura
-                                efecto: filaRankingMovil.efecto
-                                decoracionLateral1: filaRankingMovil.decoracionLateral1
-                                decoracionLateral2: filaRankingMovil.decoracionLateral2
-                                decoracionSuperior: filaRankingMovil.decoracionSuperior
-                                acabadoLateral1: filaRankingMovil.acabadoLateral1
-                                acabadoLateral2: filaRankingMovil.acabadoLateral2
-                                acabadoSuperior: filaRankingMovil.acabadoSuperior
-                                colorBorde: filaRankingMovil.esUsuarioPropio ? Tema.colorAccent : Qt.rgba(1, 1, 1, 0.18)
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: filaRankingMovil.username + (filaRankingMovil.esUsuarioPropio ? Idioma.t("sufijo_tu") : "")
-                                font.bold: filaRankingMovil.esUsuarioPropio
-                                color: Tema.colorTexto
-                                elide: Text.ElideRight
-                                font.pixelSize: 12 * Tema.escala
-                            }
-                        }
-                        Text {
-                            width: 80 * Tema.escala
-                            anchors.verticalCenter: parent.verticalCenter
-                            horizontalAlignment: Text.AlignRight
-                            text: ventana.ordenRankingActual === 2 ? (filaRankingMovil.elo + "") : (filaRankingMovil.partidasGanadas + "")
-                            color: Tema.colorTexto
-                            font.pixelSize: 12 * Tema.escala
-                        }
-                        Text {
-                            width: 80 * Tema.escala
-                            anchors.verticalCenter: parent.verticalCenter
-                            horizontalAlignment: Text.AlignRight
-                            text: ventana.ordenRankingActual === 2
-                                  ? (filaRankingMovil.partidasJugadas + "")
-                                  : (Math.round(100 * filaRankingMovil.partidasGanadas / filaRankingMovil.partidasJugadas) + "%")
-                            color: Tema.colorTextoTenue
-                            font.pixelSize: 12 * Tema.escala
-                        }
-                    }
-                }
-                // Fila completa abre el perfil público -- mismo criterio
-                // que en escritorio.
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: popupPerfilJugador.abrir(filaRankingMovil.accountId)
-                }
-            }
-        }
-    }
-
-    BarraSuperior {
-        id: barraTorneosMovil
-        visible: ventana.pantalla === "Torneos"
-        anchors.top: parent.top
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        textoCentro: Idioma.t("titulo_torneos")
-        onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
-    }
-    // Torneos bloqueado (los releases, ver POKER_TORNEOS en
-    // cmake/ClientesQt.cmake): lo mismo que había antes de Solitario.
-    Proximamente {
+        id: barraTorneos
         visible: ventana.pantalla === "Torneos" && !torneosHabilitados
-        anchors.top: barraTorneosMovil.bottom
-        anchors.left: rielNavegacionMovil.right
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: 12 * Tema.escala
+        textoCentro: Idioma.t("titulo_torneos")
+        onAtras: ventana.atras()
+        onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
+    }
+    // Compilado sin retos (POKER_TORNEOS=OFF).
+    Proximamente {
+        visible: barraTorneos.visible
+        anchors.top: barraTorneos.bottom
+        anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         titulo: Idioma.t("titulo_torneos")
         descripcion: Idioma.t("torneos_proximamente_descripcion")
     }
-    // Torneos Solitario (Fase 6, ver docs/plan-torneos-solitario.md) --
-    // mismo contenido que qml/Main.qml (escritorio), ver el comentario
-    // largo ahí. "Multijugador" sigue siendo un placeholder puro.
-    Item {
-        visible: ventana.pantalla === "Torneos" && torneosHabilitados
-        anchors.top: barraTorneosMovil.bottom
-        anchors.topMargin: 16 * Tema.escala
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
 
-        Flickable {
-            id: scrollTorneosMovil
-            flickableDirection: Flickable.VerticalFlick
-            contentWidth: width
-            contentHeight: contenido_scrollTorneosMovil.height
-            anchors.fill: parent
-            anchors.leftMargin: 16 * Tema.escala
-            anchors.rightMargin: 16 * Tema.escala
-            anchors.bottomMargin: 12 * Tema.escala
-            clip: true
-            
-            // "parent.width" en el hijo directo de un ScrollView NO es
-            // fiable -- ver el comentario largo en qml/Main.qml (mismo
-            // fix ahí): "<id>.availableWidth" es la API correcta, la
-            // misma que ya usan scrollAjustesMovil y demás. El intento de
-            // 2026-09-13 con "parent.width" no bastaba (bug reportado de
-            // nuevo 2026-09-14).
-            Column {
-                id: contenido_scrollTorneosMovil
-                width: scrollTorneosMovil.width
-                topPadding: 16 * Tema.escala
-                bottomPadding: 16 * Tema.escala
-
-            Column {
-                id: columnaRetosMovil
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: 16 * Tema.escala
-                width: Math.min(780 * Tema.escala, scrollTorneosMovil.width - 40 * Tema.escala)
-                // 0 = Escalera / 1 = Diario / 2 = Racha -- ver docs/plan-retos-diario-racha.md.
-                property int pestanaRetos: 0
-
-                SelectorSegmentado {
-                    width: parent.width
-                    opciones: [Idioma.t("tab_retos_escalera"), Idioma.t("tab_retos_diario"), Idioma.t("tab_retos_racha")]
-                    seleccionado: columnaRetosMovil.pestanaRetos
-                    onElegido: (indice) => columnaRetosMovil.pestanaRetos = indice
-                }
-
-                Row {
-                    visible: columnaRetosMovil.pestanaRetos === 0
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 6 * Tema.escala
-                    Text {
-                        text: Idioma.t("titulo_torneos_solitario")
-                        color: Tema.colorTexto
-                        font.bold: true
-                        font.pixelSize: 18 * Tema.escala
-                        font.family: Tema.fuenteElegante
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    // Insignia "Experimental" -- ver el comentario largo
-                    // junto a las claves en Idioma.qml.
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        radius: height / 2
-                        color: "transparent"
-                        border.width: 1
-                        border.color: Tema.colorAccent
-                        width: etiquetaExperimentalMovil.implicitWidth + 14 * Tema.escala
-                        height: etiquetaExperimentalMovil.implicitHeight + 6 * Tema.escala
-                    }
-                }
-                Text {
-                    visible: columnaRetosMovil.pestanaRetos === 0
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
-                    color: Tema.colorTextoTenue
-                    font.pixelSize: 12 * Tema.escala
-                    text: Idioma.t("torneos_solitario_subtitulo")
-                }
-                Text {
-                    visible: columnaRetosMovil.pestanaRetos === 1
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
-                    color: Tema.colorTextoTenue
-                    font.pixelSize: 12 * Tema.escala
-                    text: Idioma.t("reto_diario_subtitulo")
-                    font.family: Tema.fuenteElegante
-                }
-                Text {
-                    visible: columnaRetosMovil.pestanaRetos === 2
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
-                    color: Tema.colorTextoTenue
-                    font.pixelSize: 12 * Tema.escala
-                    font.family: Tema.fuenteElegante
-                    text: Idioma.t("racha_subtitulo")
-                }
-                Text {
-                    visible: ventana.mensajeTorneos !== ""
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
-                    color: Tema.colorAccent
-                    font.pixelSize: 12 * Tema.escala
-                    font.family: Tema.fuenteElegante
-                    text: Idioma.t(ventana.mensajeTorneos)
-                }
-
-                Column {
-                    visible: columnaRetosMovil.pestanaRetos === 0
-                    width: parent.width
-                    spacing: 16 * Tema.escala
-                Grid {
-                    columns: Math.max(2, Math.floor(width / (250 * Tema.escala)))
-                    width: parent.width
-                    spacing: 12 * Tema.escala
-                    Repeater {
-                        model: ventana.retosSolitario
-                        // Rediseño 2026-09-16 -- ver el comentario largo en
-                        // qml/Main.qml (mismo cambio, mismas razones: menos
-                        // texto, mismo estilo de "ficha de casino" que Tienda/
-                        // Amigos, círculo numerado en vez de "Reto N" en
-                        // texto). En móvil el "reactivo" es al PULSAR
-                        // (pressed), no al pasar el ratón -- no hay hover
-                        // táctil, mismo criterio que el resto de tarjetas de
-                        // este cliente (areaChatAmigoMovil, etc.).
-                        delegate: Item {
-                            id: tarjetaRetoMovil
-                            required property var modelData
-                            required property int index
-                            readonly property bool disponible: ventana.retoDisponible(modelData.codigoPredecesor)
-                            readonly property bool ganadoPendiente: ventana.retoGanadoPendiente(modelData.codigo)
-                            readonly property bool completado: ventana.retoLogroDesbloqueado(modelData.codigo)
-                            readonly property bool guardado: ventana.retosGuardadosRev >= 0 && modoJuego.hayRetoGuardado(modelData.codigo)
-                            readonly property bool puedeReclamar: ventana.conectadoAlServidor && ventana.tokenSesion !== ""
-                            readonly property color colorTier: ventana.colorRareza(modelData.rareza)
-
-                            width: (parent.width - (parent.columns - 1) * parent.spacing) / parent.columns
-                            height: fondoRetoMovil.height + 8 * Tema.escala
-
-                            Rectangle {
-                                anchors.top: fondoRetoMovil.top
-                                anchors.topMargin: 3 * Tema.escala
-                                anchors.left: fondoRetoMovil.left
-                                anchors.right: fondoRetoMovil.right
-                                height: fondoRetoMovil.height
-                                radius: fondoRetoMovil.radius
-                                color: "black"
-                                opacity: 0.35
-                            }
-
-                            Rectangle {
-                                id: fondoRetoMovil
-                                anchors.top: parent.top
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                height: columnaRetoMovil.height + 24 * Tema.escala
-                                radius: 12 * Tema.escala
-                                opacity: tarjetaRetoMovil.disponible ? 1.0 : 0.55
-                                border.width: tarjetaRetoMovil.completado ? 1.8 : 1
-                                border.color: tarjetaRetoMovil.completado ? tarjetaRetoMovil.colorTier : Tema.colorBorde
-                                gradient: Gradient {
-                                    GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.65) }
-                                    GradientStop { position: 0.18; color: Qt.lighter(Tema.colorPanel, 1.4) }
-                                    GradientStop { position: 1.0; color: Tema.colorPanel }
-                                }
-                                // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither_movil.frag.
-                                layer.enabled: true
-                                layer.effect: ShaderEffect {
-                                    property variant source
-                                    property real amplitud: 30.0
-                                    fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                                }
-                                scale: zonaTapReto.pressed ? 0.97 : 1.0
-                                Behavior on scale { NumberAnimation { duration: 100 } }
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: 2 * Tema.escala
-                                    radius: parent.radius - 2 * Tema.escala
-                                    color: "transparent"
-                                    border.width: 1
-                                    border.color: Qt.rgba(tarjetaRetoMovil.colorTier.r, tarjetaRetoMovil.colorTier.g,
-                                                           tarjetaRetoMovil.colorTier.b,
-                                                           tarjetaRetoMovil.completado ? 0.55 : 0.28)
-                                }
-
-                                MouseArea {
-                                    id: zonaTapReto
-                                    anchors.fill: parent
-                                }
-
-                                Column {
-                                    id: columnaRetoMovil
-                                    anchors.top: parent.top
-                                    anchors.topMargin: 12 * Tema.escala
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 14 * Tema.escala
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: 14 * Tema.escala
-                                    spacing: 8 * Tema.escala
-
-                                    Row {
-                                        width: parent.width
-                                        spacing: 10 * Tema.escala
-                                        Rectangle {
-                                            id: circuloRetoMovil
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: 28 * Tema.escala
-                                            height: width
-                                            radius: width / 2
-                                            color: tarjetaRetoMovil.completado ? tarjetaRetoMovil.colorTier : "transparent"
-                                            border.width: 1.5
-                                            border.color: tarjetaRetoMovil.colorTier
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: tarjetaRetoMovil.completado ? "✓" : String(tarjetaRetoMovil.index + 1)
-                                                color: tarjetaRetoMovil.completado ? Tema.colorFondo : tarjetaRetoMovil.colorTier
-                                                font.bold: true
-                                                font.pixelSize: 13 * Tema.escala
-                                            }
-                                        }
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: parent.width - circuloRetoMovil.width - parent.spacing
-                                            text: tarjetaRetoMovil.modelData.nombre
-                                            color: Tema.colorAccent
-                                            font.bold: true
-                                            font.pixelSize: 13 * Tema.escala
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-                                    Text {
-                                        width: parent.width
-                                        wrapMode: Text.WordWrap
-                                        text: tarjetaRetoMovil.modelData.descripcion
-                                        color: Tema.colorTexto
-                                        font.pixelSize: 11 * Tema.escala
-                                    }
-                                    Text {
-                                        visible: !tarjetaRetoMovil.disponible
-                                        width: parent.width
-                                        wrapMode: Text.WordWrap
-                                        text: Idioma.t("error_reto_orden")
-                                        color: Tema.colorTextoTenue
-                                        font.pixelSize: 10 * Tema.escala
-                                    }
-                                    Flow {
-                                        width: parent.width
-                                        spacing: 5 * Tema.escala
-                                        Text {
-                                            text: Idioma.t("etiqueta_recompensas_reto")
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 10 * Tema.escala
-                                        }
-                                        IconoTrebol {
-                                            width: 10 * Tema.escala
-                                            height: width
-                                            colorTrebol: Tema.colorTextoTenue
-                                        }
-                                        Text {
-                                            text: tarjetaRetoMovil.modelData.treboles
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 10 * Tema.escala
-                                        }
-                                        Text {
-                                            // Pedido explícito 2026-09-16:
-                                            // nada de icono/rayo para XP
-                                            // (confunde con "energía") --
-                                            // directamente las letras.
-                                            text: Idioma.tf("etiqueta_xp_valor", [tarjetaRetoMovil.modelData.xp])
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 10 * Tema.escala
-                                        }
-                                        Text {
-                                            text: Idioma.t("sufijo_mas_titulo")
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 10 * Tema.escala
-                                        }
-                                        Text {
-                                            visible: tarjetaRetoMovil.modelData.decoracionNombre !== ""
-                                            text: Idioma.tf("etiqueta_mas_decoracion", [tarjetaRetoMovil.modelData.decoracionNombre])
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 10 * Tema.escala
-                                        }
-                                    }
-
-                                    BotonRelleno {
-                                        visible: tarjetaRetoMovil.disponible && tarjetaRetoMovil.ganadoPendiente && !tarjetaRetoMovil.completado
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        enabled: tarjetaRetoMovil.puedeReclamar
-                                        text: tarjetaRetoMovil.puedeReclamar ? Idioma.t("boton_reclamar_recompensa") : Idioma.t("boton_reclamar_necesita_conexion")
-                                        onClicked: redcliente.reclamarRecompensaReto(
-                                            ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion,
-                                            tarjetaRetoMovil.modelData.codigo)
-                                    }
-                                    // Con una partida guardada del reto, "Continuar" es la
-                                    // acción principal y empezar de cero queda como enlace.
-                                    BotonRelleno {
-                                        visible: tarjetaRetoMovil.disponible && tarjetaRetoMovil.guardado
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        text: Idioma.t("boton_continuar_reto")
-                                        onClicked: ventana.iniciarReto(tarjetaRetoMovil.modelData, true)
-                                    }
-                                    BotonRelleno {
-                                        visible: tarjetaRetoMovil.disponible && !tarjetaRetoMovil.ganadoPendiente && !tarjetaRetoMovil.guardado
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        text: Idioma.t("boton_jugar")
-                                        onClicked: ventana.iniciarReto(tarjetaRetoMovil.modelData, false)
-                                    }
-                                    Text {
-                                        visible: tarjetaRetoMovil.disponible && (tarjetaRetoMovil.ganadoPendiente || tarjetaRetoMovil.completado || tarjetaRetoMovil.guardado)
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        text: tarjetaRetoMovil.guardado ? Idioma.t("enlace_empezar_de_nuevo") : Idioma.t("enlace_jugar_de_nuevo")
-                                        color: Tema.colorAccent
-                                        font.pixelSize: 11 * Tema.escala
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            onClicked: ventana.iniciarReto(tarjetaRetoMovil.modelData, false)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                }
-
-                // ── Retos > Diario (docs/plan-retos-diario-racha.md) ────────────
-                Column {
-                    visible: columnaRetosMovil.pestanaRetos === 1
-                    width: parent.width
-                    spacing: 12 * Tema.escala
-
-                    Grid {
-                        columns: Math.max(2, Math.floor(width / (250 * Tema.escala)))
-                        width: parent.width
-                        spacing: 12 * Tema.escala
-                        Repeater {
-                            model: ventana.retosDiarios
-                            delegate: Item {
-                                id: tarjetaRetoDiarioMovil
-                                required property var modelData
-                                required property int index
-                                readonly property bool esHoy: index === ventana.retoDiarioDeHoyIndice()
-                                readonly property bool ganadoPendiente: ventana.retoGanadoPendiente(modelData.codigo)
-                                readonly property bool guardado: ventana.retosGuardadosRev >= 0 && modoJuego.hayRetoGuardado(modelData.codigo)
-                                readonly property bool puedeReclamar: ventana.conectadoAlServidor && ventana.tokenSesion !== ""
-
-                                width: (parent.width - (parent.columns - 1) * parent.spacing) / parent.columns
-                                height: fondoRetoDiarioMovil.height + 8 * Tema.escala
-
-                                // "Ficha de casino" -- ver el comentario gemelo en qml/Main.qml
-                                // (pedido explícito del usuario 2026-09-22).
-                                Rectangle {
-                                    anchors.top: fondoRetoDiarioMovil.top
-                                    anchors.topMargin: 3 * Tema.escala
-                                    anchors.left: fondoRetoDiarioMovil.left
-                                    anchors.right: fondoRetoDiarioMovil.right
-                                    height: fondoRetoDiarioMovil.height
-                                    radius: fondoRetoDiarioMovil.radius
-                                    color: "black"
-                                    opacity: 0.35
-                                }
-
-                                Rectangle {
-                                    id: fondoRetoDiarioMovil
-                                    anchors.top: parent.top
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    height: contenidoRetoDiarioMovil.height + 20 * Tema.escala
-                                    radius: 10 * Tema.escala
-                                    // Solo el de hoy es jugable/reclamable -- ver el comentario gemelo
-                                    // en qml/Main.qml.
-                                    opacity: tarjetaRetoDiarioMovil.esHoy ? 1.0 : 0.55
-                                    border.width: tarjetaRetoDiarioMovil.esHoy ? 2 : 1
-                                    border.color: tarjetaRetoDiarioMovil.esHoy ? Tema.colorAccent : Tema.colorBorde
-                                    gradient: Gradient {
-                                        GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.65) }
-                                        GradientStop { position: 0.18; color: Qt.lighter(Tema.colorPanel, 1.4) }
-                                        GradientStop { position: 1.0; color: Tema.colorPanel }
-                                    }
-                                    layer.enabled: true
-                                    layer.effect: ShaderEffect {
-                                        property variant source
-                                        property real amplitud: 30.0
-                                        fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                                    }
-
-                                    // Hilo interior -- el "doble bisel" de ficha de casino.
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        anchors.margins: 2 * Tema.escala
-                                        radius: parent.radius - 2 * Tema.escala
-                                        color: "transparent"
-                                        border.width: 1
-                                        border.color: Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b,
-                                                               tarjetaRetoDiarioMovil.esHoy ? 0.6 : 0.2)
-                                    }
-
-                                Column {
-                                    id: contenidoRetoDiarioMovil
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    anchors.margins: 10 * Tema.escala
-                                    spacing: 6 * Tema.escala
-
-                                    Row {
-                                        width: parent.width
-                                        spacing: 6 * Tema.escala
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: tarjetaRetoDiarioMovil.modelData.nombre
-                                            color: Tema.colorAccent
-                                            font.bold: true
-                                            font.pixelSize: 13 * Tema.escala
-                                        }
-                                        Rectangle {
-                                            visible: tarjetaRetoDiarioMovil.esHoy
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            radius: height / 2
-                                            color: "transparent"
-                                            border.width: 1
-                                            border.color: Tema.colorAccent
-                                            width: etiquetaDeHoyMovil.implicitWidth + 12 * Tema.escala
-                                            height: etiquetaDeHoyMovil.implicitHeight + 4 * Tema.escala
-                                            Text {
-                                                id: etiquetaDeHoyMovil
-                                                anchors.centerIn: parent
-                                                text: Idioma.t("etiqueta_reto_de_hoy")
-                                                color: Tema.colorAccent
-                                                font.bold: true
-                                                font.pixelSize: 9 * Tema.escala
-                                                font.capitalization: Font.AllUppercase
-                                            }
-                                        }
-                                    }
-                                    Text {
-                                        width: parent.width
-                                        wrapMode: Text.WordWrap
-                                        text: tarjetaRetoDiarioMovil.modelData.descripcion
-                                        color: Tema.colorTexto
-                                        font.pixelSize: 11 * Tema.escala
-                                        font.family: Tema.fuenteElegante
-                                    }
-                                    Row {
-                                        spacing: 5 * Tema.escala
-                                        IconoTrebol {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: 10 * Tema.escala
-                                            height: width
-                                            colorTrebol: Tema.colorTextoTenue
-                                        }
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: tarjetaRetoDiarioMovil.modelData.treboles
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 10 * Tema.escala
-                                            font.family: Tema.fuenteElegante
-                                        }
-                                    }
-
-                                    BotonRelleno {
-                                        visible: tarjetaRetoDiarioMovil.esHoy && tarjetaRetoDiarioMovil.ganadoPendiente
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        enabled: tarjetaRetoDiarioMovil.puedeReclamar
-                                        text: tarjetaRetoDiarioMovil.puedeReclamar ? Idioma.t("boton_reclamar_recompensa") : Idioma.t("boton_reclamar_necesita_conexion")
-                                        onClicked: redcliente.reclamarRetoDiario(
-                                            ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, tarjetaRetoDiarioMovil.modelData.codigo)
-                                    }
-                                    BotonRelleno {
-                                        visible: tarjetaRetoDiarioMovil.esHoy && !tarjetaRetoDiarioMovil.ganadoPendiente && tarjetaRetoDiarioMovil.guardado
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        text: Idioma.t("boton_continuar_reto")
-                                        onClicked: ventana.iniciarReto(tarjetaRetoDiarioMovil.modelData, true)
-                                    }
-                                    BotonRelleno {
-                                        visible: tarjetaRetoDiarioMovil.esHoy && !tarjetaRetoDiarioMovil.ganadoPendiente && !tarjetaRetoDiarioMovil.guardado
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        text: Idioma.t("boton_jugar")
-                                        onClicked: ventana.iniciarReto(tarjetaRetoDiarioMovil.modelData, false)
-                                    }
-                                    Text {
-                                        visible: tarjetaRetoDiarioMovil.esHoy && (tarjetaRetoDiarioMovil.ganadoPendiente || tarjetaRetoDiarioMovil.guardado)
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        text: tarjetaRetoDiarioMovil.guardado ? Idioma.t("enlace_empezar_de_nuevo") : Idioma.t("enlace_jugar_de_nuevo")
-                                        color: Tema.colorAccent
-                                        font.pixelSize: 11 * Tema.escala
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            onClicked: ventana.iniciarReto(tarjetaRetoDiarioMovil.modelData, false)
-                                        }
-                                    }
-                                }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // ── Retos > Racha (docs/plan-retos-diario-racha.md) ─────────────
-                Column {
-                    visible: columnaRetosMovil.pestanaRetos === 2
-                    width: parent.width
-                    spacing: 14 * Tema.escala
-
-                    Row {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: 5 * Tema.escala
-                        readonly property int diaActual: redcliente.estadisticasCuenta.rachaDiaActual || 0
-                        Repeater {
-                            model: 7
-                            delegate: Item {
-                                id: casillaRachaMovil
-                                required property int index
-                                readonly property int numeroDia: index + 1
-                                readonly property bool alcanzado: numeroDia <= parent.diaActual
-                                readonly property bool esHoy: numeroDia === parent.diaActual
-                                width: 34 * Tema.escala
-                                height: fondoCasillaMovil.height + 5 * Tema.escala
-
-                                // "Ficha de casino" -- ver el comentario gemelo en qml/Main.qml
-                                // (pedido explícito del usuario 2026-09-22).
-                                Rectangle {
-                                    anchors.top: fondoCasillaMovil.top
-                                    anchors.topMargin: 2 * Tema.escala
-                                    anchors.left: fondoCasillaMovil.left
-                                    anchors.right: fondoCasillaMovil.right
-                                    height: fondoCasillaMovil.height
-                                    radius: fondoCasillaMovil.radius
-                                    color: "black"
-                                    opacity: 0.35
-                                }
-
-                                Rectangle {
-                                    id: fondoCasillaMovil
-                                    anchors.top: parent.top
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    height: 44 * Tema.escala
-                                    radius: 7 * Tema.escala
-                                    opacity: casillaRachaMovil.alcanzado || casillaRachaMovil.esHoy ? 1.0 : 0.6
-                                    border.width: casillaRachaMovil.esHoy ? 2 : 1
-                                    border.color: casillaRachaMovil.esHoy ? Tema.colorAccent : Tema.colorBorde
-                                    gradient: Gradient {
-                                        GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.65) }
-                                        GradientStop { position: 0.18; color: Qt.lighter(Tema.colorPanel, 1.4) }
-                                        GradientStop { position: 1.0; color: Tema.colorPanel }
-                                    }
-                                    layer.enabled: true
-                                    layer.effect: ShaderEffect {
-                                        property variant source
-                                        property real amplitud: 30.0
-                                        fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                                    }
-
-                                    // Hilo interior -- el "doble bisel" de ficha de casino.
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        anchors.margins: 2 * Tema.escala
-                                        radius: parent.radius - 2 * Tema.escala
-                                        color: "transparent"
-                                        border.width: 1
-                                        border.color: Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b,
-                                                               casillaRachaMovil.alcanzado ? 0.55 : (casillaRachaMovil.esHoy ? 0.35 : 0.15))
-                                    }
-
-                                    Column {
-                                        anchors.centerIn: parent
-                                        spacing: 2 * Tema.escala
-                                        Text {
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            text: casillaRachaMovil.numeroDia
-                                            color: casillaRachaMovil.alcanzado ? Tema.colorAccent : Tema.colorTextoTenue
-                                            font.bold: true
-                                            font.pixelSize: 12 * Tema.escala
-                                            font.family: Tema.fuenteElegante
-                                        }
-                                        Text {
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            text: casillaRachaMovil.numeroDia === 7 ? "+20" : "+3"
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 8 * Tema.escala
-                                            font.family: Tema.fuenteElegante
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // "Cinta" de estado -- ver el comentario gemelo en qml/Main.qml (pedido
-                    // explícito del usuario 2026-09-22).
-                    Rectangle {
-                        readonly property bool yaReclamadaHoy: (redcliente.estadisticasCuenta.rachaUltimoDia || 0)
-                                                                === Math.floor(Date.now() / 86400000)
-                        visible: yaReclamadaHoy
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: Math.min(textoCintaRachaMovil.implicitWidth + 28 * Tema.escala, parent.width)
-                        height: textoCintaRachaMovil.implicitHeight + 14 * Tema.escala
-                        radius: height / 2
-                        border.width: 1
-                        border.color: Qt.darker(Tema.colorAccent, 1.3)
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.lighter(Tema.colorAccent, 1.35) }
-                            GradientStop { position: 0.5; color: Tema.colorAccent }
-                            GradientStop { position: 1.0; color: Qt.darker(Tema.colorAccent, 1.2) }
-                        }
-                        Text {
-                            id: textoCintaRachaMovil
-                            anchors.centerIn: parent
-                            width: parent.width - 20 * Tema.escala
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.WordWrap
-                            text: Idioma.t("etiqueta_racha_ya_reclamada")
-                            color: Tema.colorPanel
-                            font.bold: true
-                            font.pixelSize: 11 * Tema.escala
-                            font.family: Tema.fuenteElegante
-                        }
-                    }
-                    BotonRelleno {
-                        readonly property bool yaReclamadaHoy: (redcliente.estadisticasCuenta.rachaUltimoDia || 0)
-                                                                === Math.floor(Date.now() / 86400000)
-                        visible: !yaReclamadaHoy
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        enabled: ventana.conectadoAlServidor && ventana.tokenSesion !== ""
-                        text: (ventana.conectadoAlServidor && ventana.tokenSesion !== "") ? Idioma.t("boton_reclamar_hoy") : Idioma.t("boton_reclamar_necesita_conexion")
-                        onClicked: redcliente.reclamarRachaSemanal(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion)
-                    }
-                }
-            }
+    // ── Amigos (PantallaAmigos.qml) ──────────────────────────────────────
+    PantallaAmigos {
+        visible: ventana.pantalla === "Social" && ventana.tokenSesion !== ""
+        anchors.fill: parent
+        pestana: ventana.pestanaSocialActual
+        amigos: modeloAmigosConChat
+        encontrados: modeloBusqueda
+        recientes: modeloRecientes
+        solicitudes: modeloSolicitudes
+        pendientes: ventana.solicitudesPendientes
+        mensaje: ventana.mensajeErrorSocial !== "" ? ventana.resolverMensajeServidor(ventana.mensajeErrorSocial) : ""
+        onPestanaElegida: (indice) => ventana.abrirPestanaSocial(indice)
+        onChatear: (accountId, username, estado) => popupChatDirecto.abrir(accountId, username, estado)
+        onVerPerfil: (accountId) => popupPerfilJugador.abrir(accountId)
+        onBuscar: (texto) => { ventana.mensajeErrorSocial = ""; redcliente.buscarJugadores(ventana.servidorHost, ventana.servidorPuerto, texto); }
+        onPedirAmistad: (username) => {
+            ventana.pendienteSolicitudUsername = username;
+            redcliente.enviarSolicitudAmistad(ventana.servidorHost, ventana.servidorPuerto, username);
         }
-    }
-    }
-
-
-    BarraSuperior {
-        id: barraSocialMovil
-        visible: ventana.pantalla === "Social"
-        anchors.top: parent.top
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        textoCentro: Idioma.t("titulo_social")
+        onResponder: (solicitudId, aceptar) => redcliente.responderSolicitud(ventana.servidorHost, ventana.servidorPuerto, solicitudId, aceptar)
+        onAtras: ventana.atras()
         onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
     }
-    // ── Social: invitados ven un aviso + acceso a login/registro, mismo
-    // criterio que la pestaña Cuenta del cajón lateral.
-    Column {
-        visible: ventana.pantalla === "Social" && ventana.tokenSesion === ""
-        anchors.centerIn: parent
-        anchors.horizontalCenterOffset: rielNavegacionMovil.width / 2
-        spacing: 12 * Tema.escala
-        width: Math.min(340 * Tema.escala, ventana.width - rielNavegacionMovil.width - 60 * Tema.escala)
 
-        Text {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            text: Idioma.t("social_invitado_aviso")
-            color: Tema.colorTextoTenue
-            font.pixelSize: 13 * Tema.escala
-        }
-        BotonRelleno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_iniciar_sesion")
-            onClicked: { ventana.mensajeErrorLogin = ""; ventana.pantalla = "Login"; }
-        }
-        BotonContorno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_crear_cuenta")
-            onClicked: { ventana.mensajeErrorLogin = ""; ventana.pantalla = "Registro"; }
-        }
-    }
-
-    // Etiquetas abreviadas respecto a escritorio -- landscape móvil deja
-    // menos ancho por segmento que la ventana de escritorio, y
-    // SelectorSegmentado no envuelve ni recorta el texto.
-    SelectorSegmentado {
-        id: tabsSocialMovil
-        visible: ventana.pantalla === "Social" && ventana.tokenSesion !== ""
-        anchors.top: barraSocialMovil.bottom
-        anchors.topMargin: 12 * Tema.escala
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        opciones: [Idioma.t("tab_amigos"), Idioma.t("tab_buscar_corto"),
-                   Idioma.t("tab_recientes_corto"), Idioma.t("tab_solicitudes")]
-        avisos: [false, false, false, ventana.solicitudesPendientes > 0]
-        seleccionado: ventana.pestanaSocialActual
-        onElegido: (indice) => {
-            ventana.pestanaSocialActual = indice;
-            ventana.mensajeErrorSocial = "";
-            // Amigos fusiona presencia + último mensaje en la misma fila
-            // (ya no hay pestaña "Chats" aparte) -- pide las dos listas
-            // juntas.
-            if (indice === 0) {
-                redcliente.listarAmigos(ventana.servidorHost, ventana.servidorPuerto);
-                redcliente.listarResumenChats(ventana.servidorHost, ventana.servidorPuerto);
-            }
-            else if (indice === 2) redcliente.listarJugadoresRecientes(ventana.servidorHost, ventana.servidorPuerto);
-            else if (indice === 3) redcliente.listarSolicitudesPendientes(ventana.servidorHost, ventana.servidorPuerto);
-        }
-    }
-
-    // Timer de refresco de presencia -- mismo criterio que escritorio (ver
-    // el comentario largo en Main.qml de qml/).
-    Timer {
-        interval: 15000
-        repeat: true
-        running: ventana.pantalla === "Social" && ventana.pestanaSocialActual === 0 && ventana.tokenSesion !== ""
-        onTriggered: redcliente.listarAmigos(ventana.servidorHost, ventana.servidorPuerto)
-    }
-
-    // Slot de altura reactiva para el mensaje de error -- así el panel de
-    // debajo no tiene que saber si hay mensaje visible o no para anclarse.
-    Item {
-        id: errorSocialMovilSlot
-        visible: ventana.pantalla === "Social" && ventana.tokenSesion !== ""
-        anchors.top: tabsSocialMovil.bottom
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        height: ventana.mensajeErrorSocial !== "" ? textoErrorSocialMovil.implicitHeight + 8 * Tema.escala : 0
-
-        Text {
-            id: textoErrorSocialMovil
-            visible: ventana.mensajeErrorSocial !== ""
-            anchors.top: parent.top
-            anchors.topMargin: 6 * Tema.escala
-            width: parent.width
-            text: ventana.resolverMensajeServidor(ventana.mensajeErrorSocial)
-            color: Tema.colorPeligro
-            font.pixelSize: 11 * Tema.escala
-            wrapMode: Text.WordWrap
-        }
-    }
-
-    Rectangle {
-        id: panelSocialMovil
-        visible: ventana.pantalla === "Social" && ventana.tokenSesion !== ""
-        anchors.top: errorSocialMovilSlot.bottom
-        anchors.topMargin: 8 * Tema.escala
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 16 * Tema.escala
-        radius: 8 * Tema.escala
-        // LISO a propósito, sin degradado ni textura de tapete
-        // (2026-09-09, pedido explícito): "en los sitios que tengan fondo
-        // tapete y encima tarjetas con textura tapete, el fondo sea sin
-        // esa textura, resalta las tarjetas y se diferencia mejor". Este
-        // panel es justo eso -- el fondo sobre el que van las tarjetas de
-        // amigos / objetos / estadísticas, que sí llevan su fieltro.
-        //
-        // Antes de llegar aquí pasó por dos intentos que sobran, pero que
-        // conviene no repetir: un degradado corto SIN dithering (bandeó, y
-        // el escalón se veía como "una línea drástica de cambio de color"
-        // cruzando la tarjeta) y luego uno con dithering en un hijo. El
-        // segundo funcionaba; simplemente, liso queda mejor.
-        color: Tema.colorPanel
-        border.width: 1
-        border.color: Tema.colorBorde
-
-        // ── Amigos ────────────────────────────────────────────────────
-        Text {
-            anchors.centerIn: parent
-            width: parent.width - 32 * Tema.escala
-            visible: ventana.pestanaSocialActual === 0 && modeloAmigos.count === 0
-            text: Idioma.tf("vacio_amigos", [Idioma.t("tab_buscar_corto"), Idioma.t("tab_recientes_corto")])
-            color: Tema.colorTextoTenue
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            font.pixelSize: 12 * Tema.escala
-        }
-        // Rejilla de tarjetas (rediseño 2026-08-28, mismo criterio que
-        // Salas) -- ahora SÍ con Avatar (antes ninguna fila de Social en
-        // móvil lo mostraba) y con el estado (punto + palabra) de vuelta,
-        // pedido explícito tras ver el primer mockup sin él.
-        GridView {
-            id: gridAmigosMovil
-            visible: ventana.pestanaSocialActual === 0 && modeloAmigos.count > 0
-            // Llena TODO el ancho del panel (antes se topaba a 560*escala
-            // y quedaba centrado, dejando margen muerto a los lados en
-            // pantallas anchas de verdad -- bug real reportado
-            // 2026-08-31: "queda bastante margen a ambos lados"). cellWidth
-            // = ancho/3 EXACTO, no un umbral "quepan las que quepan" --
-            // así siempre son 3 columnas, ni 2 ni 4, y las tarjetas crecen
-            // para aprovechar el ancho en vez de dejarlo vacío.
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.margins: 12 * Tema.escala
-            clip: true
-            cellWidth: Math.floor(width / 3)
-            cellHeight: 78 * Tema.escala
-            model: modeloAmigosConChat
-            delegate: Item {
-                id: celdaAmigoMovil
-                required property int accountId
-                required property string estado
-                required property string username
-                required property string ultimoTexto
-                required property bool ultimoEsMio
-                required property int noLeidos
-                required property int partidasGanadas
-                required property bool tieneMarcoBasico
-                required property string textura
-                required property string efecto
-                required property string decoracionLateral1
-                required property string decoracionLateral2
-                required property string decoracionSuperior
-                required property string acabadoLateral1
-                required property string acabadoLateral2
-                required property string acabadoSuperior
-                width: gridAmigosMovil.cellWidth
-                height: gridAmigosMovil.cellHeight
-
-                // "Ficha de casino" (2026-09-02, pedido explícito:
-                // "aplicar el mismo estilo a los amigos y salas") --
-                // sombra desplazada barata, SIN escalar con la tarjeta.
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 4 * Tema.escala
-                    anchors.topMargin: 4 * Tema.escala + 3 * Tema.escala
-                    radius: 8 * Tema.escala
-                    color: "black"
-                    opacity: 0.35
-                }
-
-                Rectangle {
-                    id: tarjetaAmigoMovil
-                    anchors.fill: parent
-                    anchors.margins: 4 * Tema.escala
-                    radius: 8 * Tema.escala
-                    border.width: 1.2
-                    border.color: Qt.rgba(0, 0, 0, 0.4)
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.65) }
-                        GradientStop { position: 0.18; color: Qt.lighter(Tema.colorPanel, 1.4) }
-                        GradientStop { position: 1.0; color: Tema.colorPanel }
-                    }
-                    // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-                    layer.enabled: true
-                    layer.effect: ShaderEffect {
-                        property variant source
-                        property real amplitud: 30.0
-                        fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                    }
-                    // Mismo encogido reactivo que la Tienda al tocar.
-                    scale: areaChatAmigoMovil.pressed ? 0.97 : 1.0
-                    Behavior on scale { NumberAnimation { duration: 100 } }
-
-                    // Hilo dorado por dentro del bisel exterior -- el
-                    // "doble bisel" de ficha de casino.
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 2 * Tema.escala
-                        radius: parent.radius - 2 * Tema.escala
-                        color: "transparent"
-                        border.width: 1
-                        border.color: Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b, 0.18)
-                    }
-
-                    // Avatar como hijo DIRECTO de la tarjeta (no anidado en
-                    // el Row de abajo) a propósito: la MouseArea de perfil
-                    // más abajo ancla "centerIn: avatarCeldaAmigoMovil", y
-                    // QML solo permite anclar contra el propio padre o un
-                    // hermano directo -- anidado dentro de un Row sería
-                    // hermano DEL ROW, no del avatar (mismo bug ya
-                    // encontrado y corregido en escritorio, 2026-08-27).
-                    Avatar {
-                        id: avatarCeldaAmigoMovil
-                        anchors.left: parent.left
-                        // Avatar COMPLETO del amigo. Margen izquierdo amplio: las
-                        // decoraciones laterales sobresalen del aro y esta tarjeta
-                        // lleva capa (dithering) que recorta lo que se salga.
-                        anchors.leftMargin: 20 * Tema.escala
-                        anchors.verticalCenter: parent.verticalCenter
-                        letra: celdaAmigoMovil.username.length > 0 ? celdaAmigoMovil.username.charAt(0).toUpperCase() : "?"
-                        accountId: celdaAmigoMovil.accountId
-                        tamano: 28 * Tema.escala
-                        marco: Tema.marcoPorPartidasGanadas(celdaAmigoMovil.partidasGanadas, celdaAmigoMovil.tieneMarcoBasico)
-                        textura: celdaAmigoMovil.textura
-                        efecto: celdaAmigoMovil.efecto
-                        decoracionLateral1: celdaAmigoMovil.decoracionLateral1
-                        decoracionLateral2: celdaAmigoMovil.decoracionLateral2
-                        decoracionSuperior: celdaAmigoMovil.decoracionSuperior
-                        acabadoLateral1: celdaAmigoMovil.acabadoLateral1
-                        acabadoLateral2: celdaAmigoMovil.acabadoLateral2
-                        acabadoSuperior: celdaAmigoMovil.acabadoSuperior
-                    }
-                    Column {
-                        anchors.left: avatarCeldaAmigoMovil.right
-                        anchors.leftMargin: 22 * Tema.escala
-                        anchors.right: badgeNoLeidosAmigoMovil.visible ? badgeNoLeidosAmigoMovil.left : parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.rightMargin: 6 * Tema.escala
-                        spacing: 2 * Tema.escala
-                        Text {
-                            width: parent.width
-                            elide: Text.ElideRight
-                            text: celdaAmigoMovil.username
-                            color: Tema.colorTexto
-                            font.pixelSize: 11 * Tema.escala
-                        }
-                        Row {
-                            width: parent.width
-                            spacing: 4 * Tema.escala
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 6 * Tema.escala
-                                height: 6 * Tema.escala
-                                radius: width / 2
-                                color: celdaAmigoMovil.estado === "CONECTADO" ? "#7FAE7A"
-                                       : celdaAmigoMovil.estado === "EN_PARTIDA" ? Tema.colorAccent
-                                       : Tema.colorTextoMuyTenue
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 6 * Tema.escala - 4 * Tema.escala
-                                elide: Text.ElideRight
-                                // Estado + último mensaje en la misma
-                                // línea, igual que antes del rediseño --
-                                // si todavía no hay conversación,
-                                // invitación explícita a chatear.
-                                text: (celdaAmigoMovil.estado === "CONECTADO" ? Idioma.t("estado_conectado")
-                                       : celdaAmigoMovil.estado === "EN_PARTIDA" ? Idioma.t("estado_en_partida")
-                                       : Idioma.t("estado_desconectado")) +
-                                      " · " +
-                                      (celdaAmigoMovil.ultimoTexto !== ""
-                                           ? (celdaAmigoMovil.ultimoEsMio ? Idioma.t("prefijo_tu_dos_puntos") : "") + celdaAmigoMovil.ultimoTexto
-                                           : Idioma.t("placeholder_toca_chatear"))
-                                color: Tema.colorTextoMuyTenue
-                                font.pixelSize: 8.5 * Tema.escala
-                            }
-                        }
-                    }
-                    Rectangle {
-                        id: badgeNoLeidosAmigoMovil
-                        visible: celdaAmigoMovil.noLeidos > 0
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: 5 * Tema.escala
-                        width: 16 * Tema.escala
-                        height: 16 * Tema.escala
-                        radius: width / 2
-                        color: Tema.colorAccent
-                        Text {
-                            anchors.centerIn: parent
-                            text: celdaAmigoMovil.noLeidos > 9 ? "9+" : celdaAmigoMovil.noLeidos + ""
-                            color: Tema.colorTextoSobreOscuro
-                            font.pixelSize: 8.5 * Tema.escala
-                            font.bold: true
-                        }
-                    }
-                    // Hit-test dividido (pedido explícito 2026-08-28, mismo
-                    // criterio que escritorio): el resto de la tarjeta abre
-                    // el chat directo, un área de toque encima del avatar
-                    // (MÁS grande que su bounding box de 28px, declarada
-                    // DESPUÉS = prioridad de hit-test sobre la de abajo)
-                    // abre el perfil público.
-                    MouseArea {
-                        id: areaChatAmigoMovil
-                        anchors.fill: parent
-                        onClicked: popupChatDirecto.abrir(celdaAmigoMovil.accountId, celdaAmigoMovil.username, celdaAmigoMovil.estado)
-                    }
-                    MouseArea {
-                        width: Math.max(Tema.tamanoMinTactil, 40 * Tema.escala)
-                        height: width
-                        anchors.centerIn: avatarCeldaAmigoMovil
-                        onClicked: popupPerfilJugador.abrir(celdaAmigoMovil.accountId)
-                    }
-                }
-            }
-        }
-
-        // ── Buscar jugadores ──────────────────────────────────────────
-        // Borde de acento PERMANENTE (no solo al pulsar, a diferencia de
-        // cajaNombreSalaMovil) + icono de lupa -- sin esto se veía
-        // idéntico a las filas de resultado de debajo (mismo
-        // color/borde/altura), confuso dentro de una lista (reportado en
-        // pruebas reales). El resto de "campos falsos" del programa viven
-        // solos en un formulario, no encima de filas gemelas.
-        // "Caja falsa" de búsqueda: parece un campo, pero al tocarla abre
-        // el CampoEmergente de arriba (patrón táctil de toda la app
-        // móvil). Sobre MarcoHueco desde 2026-09-09 -- era un relleno
-        // plano con un filo dorado de 1.5px y, sobre un panel con textura
-        // de fieltro, no se separaba del fondo ("es muy estrecha, no se
-        // ve bien"). Un poco más alta también, que el rebaje necesita
-        // alto para leerse como rebaje.
-        MarcoHueco {
-            id: cajaBusquedaSocialMovil
-            visible: ventana.pestanaSocialActual === 1
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.margins: 12 * Tema.escala
-            height: Math.max(Tema.tamanoMinTactil, 48 * Tema.escala)
-            radius: 10 * Tema.escala
-            activo: areaBusquedaSocialMovil.pressed
-            property string valor: ""
-
-            IconoLupa {
-                id: iconoLupaMovil
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: 12 * Tema.escala
-                width: 16 * Tema.escala
-                height: width
-            }
-            Text {
-                anchors.left: iconoLupaMovil.right
-                anchors.right: parent.right
-                anchors.leftMargin: 8 * Tema.escala
-                anchors.rightMargin: 10 * Tema.escala
-                anchors.verticalCenter: parent.verticalCenter
-                elide: Text.ElideRight
-                text: cajaBusquedaSocialMovil.valor !== "" ? cajaBusquedaSocialMovil.valor : Idioma.t("placeholder_buscar_username_movil")
-                color: cajaBusquedaSocialMovil.valor !== "" ? Tema.colorTexto : Tema.colorTextoMuyTenue
-                font.pixelSize: 13 * Tema.escala
-            }
-            MouseArea {
-                id: areaBusquedaSocialMovil
-                anchors.fill: parent
-                onClicked: campoBusquedaSocialMovil.abrir(cajaBusquedaSocialMovil.valor)
-            }
-            CampoEmergente {
-                id: campoBusquedaSocialMovil
-                parent: Overlay.overlay
-                etiqueta: Idioma.t("etiqueta_buscar_jugadores_movil")
-                onAceptado: (texto) => {
-                    cajaBusquedaSocialMovil.valor = texto;
-                    ventana.mensajeErrorSocial = "";
-                    if (texto.length > 0) redcliente.buscarJugadores(ventana.servidorHost, ventana.servidorPuerto, texto);
-                }
-            }
-        }
-        Text {
-            anchors.top: cajaBusquedaSocialMovil.bottom
-            anchors.topMargin: 20 * Tema.escala
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: parent.width - 32 * Tema.escala
-            visible: ventana.pestanaSocialActual === 1 && modeloBusqueda.count === 0
-            text: Idioma.t("vacio_buscar_jugadores")
-            color: Tema.colorTextoTenue
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            font.pixelSize: 12 * Tema.escala
-        }
-        ListView {
-            visible: ventana.pestanaSocialActual === 1 && modeloBusqueda.count > 0
-            anchors.top: cajaBusquedaSocialMovil.bottom
-            anchors.topMargin: 10 * Tema.escala
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.margins: 12 * Tema.escala
-            clip: true
-            spacing: 6 * Tema.escala
-            model: modeloBusqueda
-            delegate: Rectangle {
-                id: filaBusquedaMovil
-                required property int accountId
-                required property int pendiente
-                required property string username
-                readonly property bool solicitudEnviada: filaBusquedaMovil.pendiente === 1
-                width: ListView.view.width
-                // + 12 -- mismo suelo que filaSalaMovil: el botón exige al
-                // menos Tema.tamanoMinTactil él solo, sin margen la fila
-                // quedaba justa (bordes del botón pegados a los de la
-                // fila, reportado en pruebas reales).
-                height: Tema.tactil + 12 * Tema.escala
-                radius: 6 * Tema.escala
-                color: Tema.colorFondo
-                border.width: 1
-                border.color: Tema.colorBorde
-
-                Text {
-                    anchors.left: parent.left
-                    anchors.right: botonEnviarBusquedaMovil.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: 10 * Tema.escala
-                    anchors.rightMargin: 8 * Tema.escala
-                    elide: Text.ElideRight
-                    text: filaBusquedaMovil.username
-                    color: Tema.colorTexto
-                    font.pixelSize: 12 * Tema.escala
-                }
-                // Fila completa abre el perfil público -- declarada ANTES
-                // del botón para que este último tenga prioridad de
-                // hit-test en su propia área (mismo criterio que escritorio).
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: popupPerfilJugador.abrir(filaBusquedaMovil.accountId)
-                }
-                BotonContorno {
-                    id: botonEnviarBusquedaMovil
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.rightMargin: 8 * Tema.escala
-                    enabled: !filaBusquedaMovil.solicitudEnviada
-                    opacity: filaBusquedaMovil.solicitudEnviada ? 0.6 : 1.0
-                    text: filaBusquedaMovil.solicitudEnviada ? Idioma.t("estado_solicitud_enviada") : Idioma.t("boton_enviar_solicitud")
-                    onClicked: {
-                        ventana.pendienteSolicitudUsername = filaBusquedaMovil.username;
-                        redcliente.enviarSolicitudAmistad(ventana.servidorHost, ventana.servidorPuerto, filaBusquedaMovil.username);
-                    }
-                }
-            }
-        }
-
-        // ── Jugadores Recientes ────────────────────────────────────────
-        Text {
-            anchors.centerIn: parent
-            width: parent.width - 32 * Tema.escala
-            visible: ventana.pestanaSocialActual === 2 && modeloRecientes.count === 0
-            text: Idioma.t("vacio_jugadores_recientes")
-            color: Tema.colorTextoTenue
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            font.pixelSize: 12 * Tema.escala
-        }
-        ListView {
-            visible: ventana.pestanaSocialActual === 2 && modeloRecientes.count > 0
-            anchors.fill: parent
-            anchors.margins: 12 * Tema.escala
-            clip: true
-            spacing: 6 * Tema.escala
-            model: modeloRecientes
-            delegate: Rectangle {
-                id: filaRecienteMovil
-                required property int accountId
-                required property int pendiente
-                required property string username
-                readonly property bool solicitudEnviada: filaRecienteMovil.pendiente === 1
-                width: ListView.view.width
-                height: Tema.tactil + 12 * Tema.escala
-                radius: 6 * Tema.escala
-                color: Tema.colorFondo
-                border.width: 1
-                border.color: Tema.colorBorde
-
-                Text {
-                    anchors.left: parent.left
-                    anchors.right: botonEnviarRecienteMovil.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: 10 * Tema.escala
-                    anchors.rightMargin: 8 * Tema.escala
-                    elide: Text.ElideRight
-                    text: filaRecienteMovil.username
-                    color: Tema.colorTexto
-                    font.pixelSize: 12 * Tema.escala
-                }
-                // Fila completa abre el perfil público -- mismo criterio
-                // que filaBusquedaMovil.
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: popupPerfilJugador.abrir(filaRecienteMovil.accountId)
-                }
-                BotonContorno {
-                    id: botonEnviarRecienteMovil
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.rightMargin: 8 * Tema.escala
-                    enabled: !filaRecienteMovil.solicitudEnviada
-                    opacity: filaRecienteMovil.solicitudEnviada ? 0.6 : 1.0
-                    text: filaRecienteMovil.solicitudEnviada ? Idioma.t("estado_solicitud_enviada") : Idioma.t("boton_enviar_solicitud")
-                    onClicked: {
-                        ventana.pendienteSolicitudUsername = filaRecienteMovil.username;
-                        redcliente.enviarSolicitudAmistad(ventana.servidorHost, ventana.servidorPuerto, filaRecienteMovil.username);
-                    }
-                }
-            }
-        }
-
-        // ── Solicitudes ────────────────────────────────────────────────
-        Text {
-            anchors.centerIn: parent
-            width: parent.width - 32 * Tema.escala
-            visible: ventana.pestanaSocialActual === 3 && modeloSolicitudes.count === 0
-            text: Idioma.t("vacio_solicitudes")
-            color: Tema.colorTextoTenue
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            font.pixelSize: 12 * Tema.escala
-        }
-        ListView {
-            visible: ventana.pestanaSocialActual === 3 && modeloSolicitudes.count > 0
-            anchors.fill: parent
-            anchors.margins: 12 * Tema.escala
-            clip: true
-            spacing: 6 * Tema.escala
-            model: modeloSolicitudes
-            delegate: Item {
-                id: filaSolicitudMovil
-                required property int solicitudId
-                required property int fromAccountId
-                required property int creadoEn
-                required property string fromUsername
-                width: ListView.view.width
-                // Antes Tema.tamanoMinTactil + 12*escala -- quedaba
-                // apretada, a ras de los propios botones (pedido
-                // explícito 2026-09-02: "que sea un poco mas grande que
-                // los botones, asi se ve apretado, funcional pero no
-                // estetico").
-                height: Tema.tactil + 24 * Tema.escala
-
-                // "Ficha de casino" (mismo pedido: "adaptala tambien al
-                // estilo del cajon") -- mismo recetario que Amigos/Salas:
-                // sombra desplazada barata, degradado de 3 paradas con
-                // brillo arriba, hilo dorado interior. Antes un
-                // Rectangle plano (Tema.colorFondo liso), la única fila
-                // "pobre" de todo Social -- Amigos/Buscar/Recientes ya
-                // tenían al menos degradado o (Amigos) el estilo nuevo.
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.topMargin: 3 * Tema.escala
-                    radius: 8 * Tema.escala
-                    color: "black"
-                    opacity: 0.35
-                }
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 8 * Tema.escala
-                    border.width: 1.2
-                    border.color: Qt.rgba(0, 0, 0, 0.4)
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.65) }
-                        GradientStop { position: 0.18; color: Qt.lighter(Tema.colorPanel, 1.4) }
-                        GradientStop { position: 1.0; color: Tema.colorPanel }
-                    }
-                    // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-                    layer.enabled: true
-                    layer.effect: ShaderEffect {
-                        property variant source
-                        property real amplitud: 30.0
-                        fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                    }
-
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 2 * Tema.escala
-                        radius: parent.radius - 2 * Tema.escala
-                        color: "transparent"
-                        border.width: 1
-                        border.color: Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b, 0.18)
-                    }
-
-                    // Avatar -- mismo criterio que escritorio (que ya lo
-                    // tenía) y que el resto de filas de Social con
-                    // identidad de otro jugador (Amigos).
-                    Avatar {
-                        id: avatarSolicitudMovil
-                        anchors.left: parent.left
-                        anchors.leftMargin: 10 * Tema.escala
-                        anchors.verticalCenter: parent.verticalCenter
-                        letra: filaSolicitudMovil.fromUsername.length > 0 ? filaSolicitudMovil.fromUsername.charAt(0).toUpperCase() : "?"
-                        accountId: filaSolicitudMovil.fromAccountId
-                        tamano: 32 * Tema.escala
-                    }
-                    Text {
-                        anchors.left: avatarSolicitudMovil.right
-                        anchors.right: filaBotonesSolicitudMovil.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 10 * Tema.escala
-                        anchors.rightMargin: 8 * Tema.escala
-                        elide: Text.ElideRight
-                        text: filaSolicitudMovil.fromUsername
-                        color: Tema.colorTexto
-                        font.pixelSize: 13 * Tema.escala
-                    }
-                    Row {
-                        id: filaBotonesSolicitudMovil
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.rightMargin: 10 * Tema.escala
-                        spacing: 6 * Tema.escala
-                        BotonContorno {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: Idioma.t("boton_rechazar")
-                            onClicked: redcliente.responderSolicitud(
-                                ventana.servidorHost, ventana.servidorPuerto, filaSolicitudMovil.solicitudId, false)
-                        }
-                        BotonRelleno {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: Idioma.t("boton_aceptar")
-                            onClicked: redcliente.responderSolicitud(
-                                ventana.servidorHost, ventana.servidorPuerto, filaSolicitudMovil.solicitudId, true)
-                        }
-                    }
-                }
-            }
-        }
-
-    }
-
-    // ── Pantalla Cuenta (Fase M1 del port de progresión a móvil,
-    // 2026-09-01, ver memoria qt_mobile_progression_port_plan) -- antes
-    // vivía como sub-pestaña del cajón de Ajustes, mudada aquí al riel
-    // (pantalla propia), mismo criterio ya aprobado en escritorio
-    // 2026-08-31. Perfil, con el contenido que ya existía (avatar/
-    // stats/cambiar usuario-contraseña/cerrar sesión) más lo nuevo de
-    // hoy (loadout real + CajaTitulo en el avatar), está TERMINADO.
-    // Progreso/Logros/Personalizar quedan con un aviso "sin construir
-    // todavía" -- necesitan portar piezas que no existen aún en móvil
-    // (AnilloNivel.qml, el catálogo de Logros, la rejilla de
-    // Personalizar) y se dejaron fuera de este primer tramo a propósito.
-    BarraSuperior {
-        id: barraCuentaMovil
-        visible: ventana.pantalla === "Cuenta"
-        anchors.top: parent.top
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        textoCentro: Idioma.t("titulo_cuenta")
+    // ── Sin cuenta: Tienda, Amigos y Cuenta comparten la misma página ────
+    PantallaSinCuenta {
+        readonly property string donde: ventana.pantalla
+        visible: (donde === "Social" && ventana.tokenSesion === "")
+                 || (donde === "Cuenta" && !ventana.hayCuenta)
+                 || (donde === "Tienda" && ventana.tokenSesion === "")
+        anchors.fill: parent
+        titulo: Idioma.t(donde === "Social" ? "portada_amigos" : donde === "Cuenta" ? "titulo_cuenta" : "titulo_tienda")
+        texto: Idioma.t(donde === "Social" ? "social_invitado_aviso" : donde === "Cuenta" ? "cuenta_invitado_aviso_movil" : "tienda_invitado_aviso")
+        onEntrar: { ventana.mensajeErrorLogin = ""; ventana.pantalla = "Login"; }
+        onCrearCuenta: { ventana.mensajeErrorLogin = ""; ventana.pantalla = "Registro"; }
+        onAtras: ventana.atras()
         onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
     }
-    // ── Cuenta: invitados ven un aviso + acceso a login/registro, mismo
-    // criterio que Social. ──────────────────────────────────────────────
-    Column {
-        visible: ventana.pantalla === "Cuenta" && !ventana.hayCuenta
-        anchors.centerIn: parent
-        anchors.horizontalCenterOffset: rielNavegacionMovil.width / 2
-        spacing: 12 * Tema.escala
-        width: Math.min(340 * Tema.escala, ventana.width - rielNavegacionMovil.width - 60 * Tema.escala)
 
-        Text {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            text: Idioma.t("cuenta_invitado_aviso_movil")
-            color: Tema.colorTextoTenue
-            font.pixelSize: 13 * Tema.escala
+    // ── Pantalla Cuenta (PantallaCuenta.qml) ─────────────────────────────
+    PantallaCuenta {
+        visible: ventana.pantalla === "Cuenta" && ventana.hayCuenta
+        anchors.fill: parent
+        nombre: ventana.nombreJugador
+        accountId: ventana.miAccountId
+        marco: ventana.marcoPropio
+        loadout: redcliente.loadoutMarco
+        readonly property var infoTitulo: ventana.objetoTiendaPorCodigo(redcliente.loadoutMarco.titulo || "")
+        titulo: infoTitulo ? infoTitulo.nombre : ""
+        colorTitulo: ventana.colorRareza(infoTitulo ? infoTitulo.rareza : "")
+        treboles: ventana.statsTreboles
+        nivel: ventana.progresoNivelActual
+        offline: ventana.sesionOffline
+        subiendoFoto: ventana.subiendoFotoPerfil
+        mensaje: ventana.errorFotoPerfil !== "" ? ventana.errorFotoPerfil : ventana.mensajeLogros !== "" ? Idioma.t(ventana.mensajeLogros) : ""
+        pestana: ventana.pestanaCuentaActual
+        Binding on numeros {
+            when: ventana.pantalla === "Cuenta"
+            restoreMode: Binding.RestoreNone
+            value: [
+                { etiqueta: Idioma.t("stat_partidas_ganadas"), valor: Idioma.num(ventana.statsPartidasGanadas) + " / " + Idioma.num(ventana.statsPartidasJugadas) },
+                { etiqueta: Idioma.t("stat_ratio_victorias"), valor: Math.round(100 * ventana.statsPartidasGanadas / Math.max(1, ventana.statsPartidasJugadas)) + " %" },
+                { etiqueta: Idioma.t("stat_mayor_bote_ganado"), valor: Idioma.num(ventana.statsMayorBote), ficha: true },
+                { etiqueta: Idioma.t("stat_manos_ganadas"), valor: Idioma.num(ventana.statsManosGanadas) + " / " + Idioma.num(ventana.statsManosJugadas) },
+                { etiqueta: Idioma.tf("cuenta_racha_mejor", [ventana.statsRachaMaxima]), valor: ventana.statsRachaActual },
+                { etiqueta: ventana.statsMejorManoFecha > 0 ? Idioma.t("stat_mejor_mano") + " · " + ventana.formatearFechaCorta(ventana.statsMejorManoFecha) : Idioma.t("stat_mejor_mano"),
+                  valor: ventana.statsMejorManoFecha > 0 ? ventana.comboLocalizado(ventana.statsMejorManoNombre) : "—" }
+            ]
         }
-        BotonRelleno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_iniciar_sesion")
-            onClicked: { ventana.mensajeErrorLogin = ""; ventana.pantalla = "Login"; }
+        Binding on combinaciones {
+            when: ventana.pantalla === "Cuenta"
+            restoreMode: Binding.RestoreNone
+            value: [
+                { etiqueta: Idioma.t("combo_escalera_real"), valor: ventana.statsVecesEscaleraReal },
+                { etiqueta: Idioma.t("combo_escalera_color"), valor: ventana.statsVecesEscaleraColor },
+                { etiqueta: Idioma.t("combo_poker"), valor: ventana.statsVecesPoker },
+                { etiqueta: Idioma.t("combo_full_house"), valor: ventana.statsVecesFullHouse },
+                { etiqueta: Idioma.t("combo_color"), valor: ventana.statsVecesColor },
+                { etiqueta: Idioma.t("combo_escalera"), valor: ventana.statsVecesEscalera },
+                { etiqueta: Idioma.t("combo_trio"), valor: ventana.statsVecesTrio },
+                { etiqueta: Idioma.t("combo_doble_pareja"), valor: ventana.statsVecesDoblePareja },
+                { etiqueta: Idioma.t("combo_pareja"), valor: ventana.statsVecesPareja },
+                { etiqueta: Idioma.t("combo_carta_alta"), valor: ventana.statsVecesCartaAlta }
+            ]
         }
-        BotonContorno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_crear_cuenta")
-            onClicked: { ventana.mensajeErrorLogin = ""; ventana.pantalla = "Registro"; }
+        ganadas: ventana.statsPartidasGanadas
+        marcoBasico: ventana.statsTieneMarcoBasico
+        proximoUmbral: ventana.proximoUmbralMarco(ventana.statsPartidasGanadas, ventana.statsTieneMarcoBasico)
+        proximoMarco: ventana.nombreProximoMarco(ventana.statsPartidasGanadas, ventana.statsTieneMarcoBasico)
+        Binding on logros { when: ventana.pantalla === "Cuenta"; value: logrosModel; restoreMode: Binding.RestoreNone }
+        logrosHechos: (ventana.logrosRev, ventana.logrosDesbloqueados())
+        avisoLogros: ventana.logrosPorReclamar > 0
+        colorRareza: ventana.colorRareza
+        progresoLogro: ventana.progresoLogro
+        onPestanaElegida: (indice) => ventana.pestanaCuentaActual = indice
+        onPersonalizar: { ventana.irA("Tienda"); ventana.tiendaSoloMio = true; }
+        onCambiarFoto: ventana.elegirFoto(false)
+        onCambiarDatos: popupDatosCuenta.open()
+        avisoDatos: ventana.statsCodigoDesde === 0
+        onCerrarSesion: redcliente.cerrarSesion(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion)
+        onReclamarLogro: (codigo) => redcliente.reclamarLogro(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, codigo)
+        onAtras: ventana.atras()
+        onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
+    }
+    PopupDatosCuenta {
+        id: popupDatosCuenta
+        usuario: ventana.nombreJugador
+        codigoDesde: ventana.statsCodigoDesde
+        guardarImagen: ventana.guardarImagen
+        mensajeError: ventana.mensajeErrorLogin !== "" ? ventana.resolverMensajeServidor(ventana.mensajeErrorLogin) : ""
+        onFallo: (clave) => ventana.mensajeErrorLogin = clave
+        onCambiarNombre: (nombre) => redcliente.cambiarNombreUsuario(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, nombre)
+        onCambiarClave: (actual, nueva) => redcliente.cambiarPassword(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, actual, nueva)
+        onCrearCodigo: (clave) => redcliente.crearCodigoRecuperacion(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, clave)
+    }
+    // Foto de avatar y foto de mesa: elegir archivo, recortar y subir.
+    // En la web el selector lo pone la página: el de Qt congela el juego (PaginaWeb.hpp).
+    property bool fotoParaMesa: false
+    function elegirFoto(paraMesa) {
+        fotoParaMesa = paraMesa;
+        ponerErrorFoto("");
+        if (navegador) navegador.elegirFoto();
+        else dialogoFoto.open();
+    }
+    function ponerErrorFoto(clave) {
+        var texto = clave === "" ? "" : Idioma.t(clave);
+        if (fotoParaMesa) errorFotoMesa = texto; else errorFotoPerfil = texto;
+    }
+    function ajustarFoto(archivo) {
+        var copia = fotoHelper.preparar(archivo).toString();
+        if (copia === "") ponerErrorFoto("error_imagen_invalida");
+        else if (fotoParaMesa) popupRecorteFotoMesa.abrirCon(copia, "pastilla");
+        else popupRecorteFoto.abrirCon(copia);
+    }
+    Connections {
+        target: ventana.navegador
+        function onFotoElegida(archivo) { ventana.ajustarFoto(archivo); }
+        function onFotoFallida() { ventana.ponerErrorFoto("error_imagen_invalida"); }
+    }
+    FileDialog {
+        id: dialogoFoto
+        title: Idioma.t(ventana.fotoParaMesa ? "boton_subir_foto_mesa" : "boton_subir_foto")
+        nameFilters: [Idioma.t("filtro_imagenes") + " (*.png *.jpg *.jpeg)"]
+        onAccepted: ventana.ajustarFoto(dialogoFoto.selectedFile)
+    }
+    PopupRecorteFoto {
+        id: popupRecorteFoto
+        onConfirmado: (cropX, cropY, cropW, cropH) => {
+            const base64 = fotoHelper.recortarRectYCodificar(popupRecorteFoto.archivo, cropX, cropY, cropW, cropH, 256, 256, 80);
+            if (base64 === "") {
+                ventana.errorFotoPerfil = Idioma.t("error_imagen_invalida");
+                return;
+            }
+            ventana.subiendoFotoPerfil = true;
+            redcliente.subirFotoPerfil(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, base64);
         }
     }
-
-    SelectorSegmentado {
-        id: tabsCuentaMovil
-        visible: ventana.pantalla === "Cuenta" && ventana.hayCuenta
-        anchors.top: barraCuentaMovil.bottom
-        anchors.topMargin: 12 * Tema.escala
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        opciones: [Idioma.t("tab_perfil"), Idioma.t("tab_progreso"), Idioma.t("tab_logros"), Idioma.t("tab_personalizar")]
-        avisos: [false, false, ventana.logrosPorReclamar > 0, false]
-        seleccionado: ventana.pestanaCuentaActual
-        onElegido: (indice) => ventana.pestanaCuentaActual = indice
-    }
-
-    // Panel con scroll (ScrollView, mismo criterio que scrollAjustesMovil)
-    // bajo tabsCuentaMovil, que se queda fijo -- "el selector de pestaña
-    // arriba tiene que quedarse, el contenido baja" (regla ya aplicada en
-    // toda la app, ver qt_progression_review_2026_09_01).
-    Rectangle {
-        id: panelCuentaMovil
-        visible: ventana.pantalla === "Cuenta" && ventana.hayCuenta
-        anchors.top: tabsCuentaMovil.bottom
-        anchors.topMargin: 8 * Tema.escala
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 16 * Tema.escala
-        radius: 8 * Tema.escala
-        // LISO a propósito, sin degradado ni textura de tapete
-        // (2026-09-09, pedido explícito): "en los sitios que tengan fondo
-        // tapete y encima tarjetas con textura tapete, el fondo sea sin
-        // esa textura, resalta las tarjetas y se diferencia mejor". Este
-        // panel es justo eso -- el fondo sobre el que van las tarjetas de
-        // amigos / objetos / estadísticas, que sí llevan su fieltro.
-        //
-        // Antes de llegar aquí pasó por dos intentos que sobran, pero que
-        // conviene no repetir: un degradado corto SIN dithering (bandeó, y
-        // el escalón se veía como "una línea drástica de cambio de color"
-        // cruzando la tarjeta) y luego uno con dithering en un hijo. El
-        // segundo funcionaba; simplemente, liso queda mejor.
-        color: Tema.colorPanel
-        border.width: 1
-        border.color: Tema.colorBorde
-
-        // Personalizar (pestaña 3) NO vive aquí dentro -- necesita su
-        // propio layout con avatar fijo a la derecha (ver el Item
-        // hermano más abajo, después de este ScrollView); las otras 3
-        // pestañas siguen siendo contenido simple que scrollea entero.
-        ScrollView {
-            id: scrollCuentaMovil
-            visible: ventana.pestanaCuentaActual !== 3
-            anchors.fill: parent
-            anchors.margins: 16 * Tema.escala
-            clip: true
-            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-
-            Column {
-                width: panelCuentaMovil.width - 32 * Tema.escala
-                spacing: 8 * Tema.escala
-
-                // ── Perfil ────────────────────────────────────────────────
-                Column {
-                    width: parent.width
-                    visible: ventana.pestanaCuentaActual === 0
-                    spacing: 12 * Tema.escala
-
-                    // Ver el comentario gemelo en qml/Main.qml: sin conexión
-                    // esto es la foto de la última sesión con servidor.
-                    Text {
-                        visible: ventana.sesionOffline
-                        width: parent.width
-                        wrapMode: Text.WordWrap
-                        color: Tema.colorTextoTenue
-                        font.pixelSize: 11 * Tema.escala
-                        text: Idioma.t("cuenta_offline_aviso")
-                    }
-
-                    // Item envolvente de sobra (2.1x) -- el anillo y las
-                    // decoraciones sobresalen de su propio tamano, mismo
-                    // criterio que PopupPerfilJugador.qml/escritorio.
-                    // Fila a todo el ancho: el avatar sigue centrado y el anillo
-                    // de nivel/XP ocupa la esquina izquierda, que quedaba vacía.
-                    Item {
-                        width: parent.width
-                        height: 72 * Tema.escala * 2.1
-                        visible: ventana.hayCuenta
-                        AnilloNivel {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 56 * Tema.escala
-                            height: width
-                            nivel: ventana.progresoNivelActual.nivel
-                            fraccion: ventana.progresoNivelActual.xpEnNivel / Math.max(1, ventana.progresoNivelActual.xpParaSiguiente)
-                        }
-                    Item {
-                        anchors.centerIn: parent
-                        width: 72 * Tema.escala * 2.1
-                        height: width
-                        Avatar {
-                            anchors.centerIn: parent
-                            letra: ventana.nombreJugador.length > 0 ? ventana.nombreJugador.charAt(0).toUpperCase() : "?"
-                            tamano: 72 * Tema.escala
-                            accountId: ventana.miAccountId
-                            marco: Tema.marcoPorPartidasGanadas(ventana.statsPartidasGanadas, ventana.statsTieneMarcoBasico)
-                            // Loadout real (Fase M0/M1, 2026-09-01) -- antes
-                            // este avatar solo pintaba el marco, nunca
-                            // textura/efecto/decoraciones (mismo hueco que
-                            // tenía escritorio antes de arreglarlo el mismo
-                            // día -- ver memoria qt_progression_review_2026_09_01).
-                            textura: redcliente.loadoutMarco.textura || ""
-                            efecto: redcliente.loadoutMarco.efecto || ""
-                            decoracionLateral1: redcliente.loadoutMarco.decoracionLateral1 || ""
-                            decoracionLateral2: redcliente.loadoutMarco.decoracionLateral2 || ""
-                            decoracionSuperior: redcliente.loadoutMarco.decoracionSuperior || ""
-                            acabadoLateral1: redcliente.loadoutMarco.acabadoLateral1 || ""
-                            acabadoLateral2: redcliente.loadoutMarco.acabadoLateral2 || ""
-                            acabadoSuperior: redcliente.loadoutMarco.acabadoSuperior || ""
-                        }
-                    }
-                    }
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: ventana.nombreJugador
-                        color: Tema.colorTexto
-                        font.family: Tema.fuenteElegante
-                        font.bold: true
-                        font.pixelSize: 16 * Tema.escala
-                    }
-                    CajaTitulo {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        readonly property var infoTitulo: ventana.objetoTiendaPorCodigo(redcliente.loadoutMarco.titulo || "")
-                        nombre: infoTitulo ? infoTitulo.nombre : ""
-                        colorTier: ventana.colorRareza(infoTitulo ? infoTitulo.rareza : "")
-                    }
-                    // Foto de avatar (2026-10-02) -- ver el comentario gemelo en el Main.qml de escritorio.
-                    BotonRelleno {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        visible: ventana.miAccountId > 0 && !ventana.subiendoFotoPerfil
-                        text: Idioma.t("boton_subir_foto")
-                        radioBorde: 999
-                        onClicked: dialogoFotoPerfil.open()
-                    }
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        visible: ventana.subiendoFotoPerfil
-                        text: Idioma.t("texto_subiendo_foto")
-                        color: Tema.colorTextoTenue
-                        font.pixelSize: 12 * Tema.escala
-                    }
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        visible: ventana.errorFotoPerfil !== ""
-                        width: 220 * Tema.escala
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
-                        text: ventana.errorFotoPerfil
-                        color: Tema.colorPeligro
-                        font.pixelSize: 11 * Tema.escala
-                    }
-                    FileDialog {
-                        id: dialogoFotoPerfil
-                        title: Idioma.t("boton_subir_foto")
-                        nameFilters: [Idioma.t("filtro_imagenes") + " (*.png *.jpg *.jpeg)"]
-                        onAccepted: {
-                            ventana.errorFotoPerfil = "";
-                            popupRecorteFoto.abrirCon(dialogoFotoPerfil.selectedFile);
-                        }
-                    }
-                    PopupRecorteFoto {
-                        id: popupRecorteFoto
-                        onConfirmado: (cropX, cropY, cropW, cropH) => {
-                            const base64 = fotoHelper.recortarRectYCodificar(popupRecorteFoto.archivo, cropX, cropY, cropW, cropH, 256, 256, 80);
-                            if (base64 === "") {
-                                ventana.errorFotoPerfil = Idioma.t("error_imagen_invalida");
-                                return;
-                            }
-                            ventana.subiendoFotoPerfil = true;
-                            redcliente.subirFotoPerfil(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, base64);
-                        }
-                    }
-                    PopupFotoMesa {
-                        id: popupFotoMesa
-                        onActivar: (slot) => redcliente.activarFotoMesa(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, slot)
+    PopupFotoMesa {
+        id: popupFotoMesa
+        onActivar: (slot) => redcliente.activarFotoMesa(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, slot)
     onSubir: (slot) => {
-        ventana.huecoFotoMesaPendiente = slot;
-        dialogoFotoMesa.open();
+    ventana.huecoFotoMesaPendiente = slot;
+    ventana.elegirFoto(true);
     }
-                        onEquipar: redcliente.equiparObjeto(servidorHost, servidorPuerto, tokenSesion, "tapete", "tapete_foto", "")
-                        onQuitar: redcliente.equiparObjeto(servidorHost, servidorPuerto, tokenSesion, "tapete", "")
-                    }
-                    // Foto de mesa (tapete): mismo flujo que la de avatar, en forma de pastilla (768x384).
-                    FileDialog {
-                        id: dialogoFotoMesa
-                        title: Idioma.t("boton_subir_foto_mesa")
-                        nameFilters: [Idioma.t("filtro_imagenes") + " (*.png *.jpg *.jpeg)"]
-                        onAccepted: {
-                            ventana.errorFotoMesa = "";
-                            popupRecorteFotoMesa.abrirCon(dialogoFotoMesa.selectedFile, "pastilla");
-                        }
-                    }
-                    PopupRecorteFoto {
-                        id: popupRecorteFotoMesa
-                        onConfirmado: (cropX, cropY, cropW, cropH) => {
-                            const base64 = fotoHelper.recortarRectYCodificar(popupRecorteFotoMesa.archivo, cropX, cropY, cropW, cropH, 1536, 768, 85);
-                            if (base64 === "") {
-                                ventana.errorFotoMesa = Idioma.t("error_imagen_invalida");
-                                return;
-                            }
-                            ventana.subiendoFotoMesa = true;
-                            redcliente.subirFotoMesa(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, base64, ventana.huecoFotoMesaPendiente);
-                        }
-                    }
-
-                    // ── Estadísticas propias -- ocultas hasta la primera
-                    // partida contada.
-                    Column {
-                        width: parent.width
-                        visible: ventana.statsPartidasJugadas > 0
-                        spacing: 6 * Tema.escala
-                        Row {
-                            width: parent.width
-                            spacing: 14 * Tema.escala
-                            Column {
-                                width: (parent.width - 1 - 2 * parent.spacing) / 2
-                                spacing: 6 * Tema.escala
-                                // Mismo título que la columna de la derecha, a la misma altura.
-                                Text {
-                                    text: Idioma.t("titulo_estadisticas")
-                                    color: Tema.colorTextoMuyTenue
-                                    font.pixelSize: 10 * Tema.escala
-                                    font.letterSpacing: 1
-                                    topPadding: 6 * Tema.escala
-                                }
-                        Repeater {
-                            model: [
-                                { etiqueta: Idioma.t("stat_partidas_jugadas"), valor: ventana.statsPartidasJugadas + "" },
-                                { etiqueta: Idioma.t("stat_partidas_oficiales_ganadas"), valor: ventana.statsPartidasGanadas + "" },
-                                { etiqueta: Idioma.t("stat_ratio_victorias"), valor: Math.round(100 * ventana.statsPartidasGanadas / ventana.statsPartidasJugadas) + "%" },
-                                { etiqueta: Idioma.t("stat_racha_actual"), valor: ventana.statsRachaActual + "" },
-                                { etiqueta: Idioma.t("stat_mejor_racha"), valor: ventana.statsRachaMaxima + "" },
-                                { etiqueta: Idioma.t("stat_manos_jugadas"), valor: ventana.statsManosJugadas + "" },
-                                { etiqueta: Idioma.t("stat_manos_ganadas"), valor: ventana.statsManosGanadas + "" },
-                                { etiqueta: Idioma.t("stat_mayor_bote_ganado"), valor: ventana.statsMayorBote + "", esDinero: true },
-                                { etiqueta: Idioma.t("stat_mejor_mano"), valor: ventana.statsMejorManoFecha > 0
-                                      ? ventana.comboLocalizado(ventana.statsMejorManoNombre) + " (" + ventana.formatearFechaCorta(ventana.statsMejorManoFecha) + ")"
-                                      : "—" }
-                            ]
-                            delegate: Row {
-                                required property var modelData
-                                width: parent.width
-                                Text {
-                                    width: parent.width - 150 * Tema.escala
-                                    text: modelData.etiqueta
-                                    color: Tema.colorTextoTenue
-                                    font.pixelSize: 11 * Tema.escala
-                                }
-                                Row {
-                                    width: 150 * Tema.escala
-                                    layoutDirection: Qt.RightToLeft
-                                    spacing: 3 * Tema.escala
-                                    IconoFicha {
-                                        visible: modelData.esDinero === true
-                                        width: 10 * Tema.escala
-                                        height: width
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        colorFicha: Tema.colorTexto
-                                    }
-                                    Text {
-                                        text: modelData.valor
-                                        color: Tema.colorTexto
-                                        font.pixelSize: 11 * Tema.escala
-                                        font.bold: true
-                                        elide: Text.ElideRight
-                                    }
-                                }
-                            }
-                        }
-
-                            }
-                            Rectangle {
-                                width: 1
-                                height: parent.height
-                                color: Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b, 0.18)
-                            }
-                            Column {
-                                width: (parent.width - 1 - 2 * parent.spacing) / 2
-                                spacing: 6 * Tema.escala
-                        // Combinaciones mostradas alguna vez en un showdown.
-                        // Lista de UNA columna y letra a 11 -- el mismo arreglo
-                        // que ya tenía el cliente de escritorio, pedido para
-                        // móvil el 2026-09-10 ("sin razón es más pequeña que el
-                        // resto"). Antes era una rejilla de 2 columnas a 10 con
-                        // la cabecera a 9, más pequeña que las estadísticas de
-                        // justo encima (11), y subir la letra sin quitar la
-                        // rejilla habría cortado "Escalera de color" en medio
-                        // ancho. Va dentro del ScrollView de Cuenta, así que
-                        // las filas de más no le quitan sitio a nada.
-                        Text {
-                            text: Idioma.t("titulo_combinaciones_mostradas")
-                            color: Tema.colorTextoMuyTenue
-                            font.pixelSize: 10 * Tema.escala
-                            font.letterSpacing: 1
-                            topPadding: 6 * Tema.escala
-                        }
-                        Column {
-                            width: parent.width
-                            spacing: 4 * Tema.escala
-                            Repeater {
-                                model: [
-                                    { etiqueta: Idioma.t("combo_carta_alta"), valor: ventana.statsVecesCartaAlta },
-                                    { etiqueta: Idioma.t("combo_pareja"), valor: ventana.statsVecesPareja },
-                                    { etiqueta: Idioma.t("combo_doble_pareja"), valor: ventana.statsVecesDoblePareja },
-                                    { etiqueta: Idioma.t("combo_trio"), valor: ventana.statsVecesTrio },
-                                    { etiqueta: Idioma.t("combo_escalera"), valor: ventana.statsVecesEscalera },
-                                    { etiqueta: Idioma.t("combo_color"), valor: ventana.statsVecesColor },
-                                    { etiqueta: Idioma.t("combo_full_house"), valor: ventana.statsVecesFullHouse },
-                                    { etiqueta: Idioma.t("combo_poker"), valor: ventana.statsVecesPoker },
-                                    { etiqueta: Idioma.t("combo_escalera_color"), valor: ventana.statsVecesEscaleraColor },
-                                    { etiqueta: Idioma.t("combo_escalera_real"), valor: ventana.statsVecesEscaleraReal }
-                                ]
-                                delegate: Row {
-                                    required property var modelData
-                                    width: parent.width
-                                    Text {
-                                        width: parent.width - 44 * Tema.escala
-                                        text: modelData.etiqueta
-                                        color: modelData.valor > 0 ? Tema.colorTextoTenue : Tema.colorTextoMuyTenue
-                                        font.pixelSize: 11 * Tema.escala
-                                        elide: Text.ElideRight
-                                    }
-                                    Text {
-                                        // 44 en vez de 26: con una sola columna
-                                        // sobra sitio, y un recuento de manos de
-                                        // cuatro o cinco cifras en negrita no
-                                        // cabía en 26.
-                                        width: 44 * Tema.escala
-                                        text: modelData.valor + ""
-                                        color: modelData.valor > 0 ? Tema.colorAccent : Tema.colorTextoMuyTenue
-                                        font.bold: modelData.valor > 0
-                                        font.pixelSize: 11 * Tema.escala
-                                        horizontalAlignment: Text.AlignRight
-                                    }
-                                }
-                            }
-                        }
-                            }
-                        }
-                    }
-
-
-                    BotonContorno {
-                        text: Idioma.t("boton_cambiar_datos")
-                        onClicked: popupCambiarDatos.open()
-                    }
-                    // Cambio de usuario y contraseña en un pop-up (2026-10-04): la pestaña Cuenta
-                    // queda para ver, y el cambio se abre cuando hace falta.
-                                    Popup {
-                        id: popupCambiarDatos
-                        parent: Overlay.overlay
-                        anchors.centerIn: parent
-                        modal: true
-                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                        width: Math.min(340 * Tema.escala, (parent ? parent.width : 340) - 40 * Tema.escala)
-                        padding: 16 * Tema.escala
-                        background: Rectangle {
-                            color: Tema.colorPanel
-                            radius: 12 * Tema.escala
-                            border.width: 1
-                            border.color: Tema.colorAccent
-                        }
-                        contentItem: Column {
-                            width: popupCambiarDatos.availableWidth
-                            spacing: 10 * Tema.escala
-                                    MarcoHueco {
-                                        id: cajaNuevoUsernameMovil
-                                        width: parent.width
-                                        height: Math.max(Tema.tamanoMinTactil, 54 * Tema.escala)
-                                        radius: 10 * Tema.escala
-                                        activo: areaNuevoUsernameMovil.pressed
-                                        property string valor: ""
-                                        Text {
-                                            anchors.left: parent.left
-                                            anchors.leftMargin: 10 * Tema.escala
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: cajaNuevoUsernameMovil.valor !== "" ? cajaNuevoUsernameMovil.valor : Idioma.t("placeholder_nuevo_username")
-                                            color: cajaNuevoUsernameMovil.valor !== "" ? Tema.colorTexto : Tema.colorTextoMuyTenue
-                                            font.pixelSize: 12 * Tema.escala
-                                            elide: Text.ElideRight
-                                            width: parent.width - 20 * Tema.escala
-                                        }
-                                        MouseArea {
-                                            id: areaNuevoUsernameMovil
-                                            anchors.fill: parent
-                                            onClicked: campoNuevoUsernameMovil.abrir(cajaNuevoUsernameMovil.valor)
-                                        }
-                                        CampoEmergente {
-                                            id: campoNuevoUsernameMovil
-                                            parent: Overlay.overlay
-                                            etiqueta: Idioma.t("placeholder_nuevo_username")
-                                            onAceptado: (texto) => cajaNuevoUsernameMovil.valor = texto
-                                        }
-                                    }
-                                    BotonContorno {
-                                        text: Idioma.t("boton_cambiar_username")
-                                        onClicked: {
-                                            if (cajaNuevoUsernameMovil.valor.length < 3) {
-                                                ventana.mensajeErrorLogin = "error_usuario_corto";
-                                                return;
-                                            }
-                                            ventana.mensajeErrorLogin = "";
-                                            redcliente.cambiarNombreUsuario(ventana.servidorHost, ventana.servidorPuerto,
-                                                                            ventana.tokenSesion, cajaNuevoUsernameMovil.valor);
-                                        }
-                                    }
-
-                                    MarcoHueco {
-                                        id: cajaPasswordActualMovil
-                                        width: parent.width
-                                        height: Math.max(Tema.tamanoMinTactil, 54 * Tema.escala)
-                                        radius: 10 * Tema.escala
-                                        activo: areaPasswordActualMovil.pressed
-                                        property string valor: ""
-                                        Text {
-                                            anchors.left: parent.left
-                                            anchors.leftMargin: 10 * Tema.escala
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: cajaPasswordActualMovil.valor !== "" ? "••••••••" : Idioma.t("placeholder_password_actual")
-                                            color: cajaPasswordActualMovil.valor !== "" ? Tema.colorTexto : Tema.colorTextoMuyTenue
-                                            font.pixelSize: 12 * Tema.escala
-                                        }
-                                        MouseArea {
-                                            id: areaPasswordActualMovil
-                                            anchors.fill: parent
-                                            onClicked: campoPasswordActualMovil.abrir(cajaPasswordActualMovil.valor)
-                                        }
-                                        CampoEmergente {
-                                            id: campoPasswordActualMovil
-                                            parent: Overlay.overlay
-                                            etiqueta: Idioma.t("placeholder_password_actual")
-                                            esPassword: true
-                                            onAceptado: (texto) => cajaPasswordActualMovil.valor = texto
-                                        }
-                                    }
-                                    MarcoHueco {
-                                        id: cajaPasswordNuevaMovil
-                                        width: parent.width
-                                        height: Math.max(Tema.tamanoMinTactil, 54 * Tema.escala)
-                                        radius: 10 * Tema.escala
-                                        activo: areaPasswordNuevaMovil.pressed
-                                        property string valor: ""
-                                        Text {
-                                            anchors.left: parent.left
-                                            anchors.leftMargin: 10 * Tema.escala
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: cajaPasswordNuevaMovil.valor !== "" ? "••••••••" : Idioma.t("placeholder_password_nueva")
-                                            color: cajaPasswordNuevaMovil.valor !== "" ? Tema.colorTexto : Tema.colorTextoMuyTenue
-                                            font.pixelSize: 12 * Tema.escala
-                                            elide: Text.ElideRight
-                                            width: parent.width - 20 * Tema.escala
-                                        }
-                                        MouseArea {
-                                            id: areaPasswordNuevaMovil
-                                            anchors.fill: parent
-                                            onClicked: campoPasswordNuevaMovil.abrir(cajaPasswordNuevaMovil.valor)
-                                        }
-                                        CampoEmergente {
-                                            id: campoPasswordNuevaMovil
-                                            parent: Overlay.overlay
-                                            etiqueta: Idioma.t("etiqueta_password_nueva_movil")
-                                            esPassword: true
-                                            onAceptado: (texto) => cajaPasswordNuevaMovil.valor = texto
-                                        }
-                                    }
-                                    BotonContorno {
-                                        text: Idioma.t("boton_cambiar_password")
-                                        onClicked: {
-                                            if (cajaPasswordActualMovil.valor.length === 0) {
-                                                ventana.mensajeErrorLogin = "error_falta_password_actual";
-                                                return;
-                                            }
-                                            if (cajaPasswordNuevaMovil.valor.length < 8) {
-                                                ventana.mensajeErrorLogin = "error_password_nueva_corta";
-                                                return;
-                                            }
-                                            ventana.mensajeErrorLogin = "";
-                                            redcliente.cambiarPassword(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion,
-                                                                       cajaPasswordActualMovil.valor, cajaPasswordNuevaMovil.valor);
-                                        }
-                                    }
-
-                                    Text {
-                                        width: parent.width
-                                        wrapMode: Text.WordWrap
-                                        color: Tema.colorPeligro
-                                        font.pixelSize: 11 * Tema.escala
-                                        text: ventana.resolverMensajeServidor(ventana.mensajeErrorLogin)
-                                        visible: ventana.mensajeErrorLogin !== ""
-                                    }            BotonContorno {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: Idioma.t("boton_cerrar")
-                                onClicked: popupCambiarDatos.close()
-                            }
-                        }
-                    }
-
-
-
-                    BotonContorno {
-                        text: Idioma.t("boton_cerrar_sesion")
-                        colorBorde: Tema.colorPeligro
-                        // Gestionar la cuenta exige servidor -- ver el
-                        // comentario gemelo en qml/Main.qml.
-                        visible: !ventana.sesionOffline
-                        onClicked: {
-                            redcliente.cerrarSesion(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion);
-                        }
-                    }
-                }
-
-                // ── Progreso -- Fase M1, terminada 2026-09-01 (ver memoria
-                // qt_mobile_progression_port_plan). Port directo del
-                // Progreso de escritorio (Main.qml de qml/): XP/Nivel
-                // arriba, marco actual + barra hacia el siguiente, roadmap
-                // de todos los marcos abajo -- todo un solo bloque que
-                // scrollea junto con el resto de la pestaña (sin scroll
-                // anidado propio, mismo criterio ya revertido en
-                // escritorio el mismo día: "una pagina con el progreso y
-                // roadmap todo scrolleable como conjunto es mejor"). Sin
-                // caso "invitado" -- ya lo cubre el aviso a nivel de toda
-                // la pantalla Cuenta, más arriba.
-                Column {
-                    width: parent.width
-                    visible: ventana.pestanaCuentaActual === 1
-                    spacing: 20 * Tema.escala
-
-                    Row {
-                        width: parent.width
-                        spacing: 16 * Tema.escala
-                        AnilloNivel {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 64 * Tema.escala
-                            height: width
-                            nivel: ventana.progresoNivelActual.nivel
-                            fraccion: ventana.progresoNivelActual.xpEnNivel / Math.max(1, ventana.progresoNivelActual.xpParaSiguiente)
-                        }
-                        Text {
-                            width: parent.width - 64 * Tema.escala - parent.spacing
-                            anchors.verticalCenter: parent.verticalCenter
-                            wrapMode: Text.WordWrap
-                            text: Idioma.tf("etiqueta_xp_siguiente_nivel",
-                                      [ventana.progresoNivelActual.xpEnNivel, ventana.progresoNivelActual.xpParaSiguiente])
-                            color: Tema.colorTextoTenue
-                            font.pixelSize: 11 * Tema.escala
-                        }
-                    }
-
-                    Column {
-                        width: parent.width
-                        spacing: 10 * Tema.escala
-
-                        Item {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 72 * Tema.escala * 2.1
-                            height: width
-                            Avatar {
-                                anchors.centerIn: parent
-                                letra: ventana.nombreJugador.length > 0 ? ventana.nombreJugador.charAt(0).toUpperCase() : "?"
-                                accountId: ventana.miAccountId
-                                tamano: 72 * Tema.escala
-                                marco: Tema.marcoPorPartidasGanadas(ventana.statsPartidasGanadas, ventana.statsTieneMarcoBasico)
-                                textura: redcliente.loadoutMarco.textura || ""
-                                efecto: redcliente.loadoutMarco.efecto || ""
-                                decoracionLateral1: redcliente.loadoutMarco.decoracionLateral1 || ""
-                                decoracionLateral2: redcliente.loadoutMarco.decoracionLateral2 || ""
-                                decoracionSuperior: redcliente.loadoutMarco.decoracionSuperior || ""
-                                acabadoLateral1: redcliente.loadoutMarco.acabadoLateral1 || ""
-                                acabadoLateral2: redcliente.loadoutMarco.acabadoLateral2 || ""
-                                acabadoSuperior: redcliente.loadoutMarco.acabadoSuperior || ""
-                            }
-                        }
-
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: Idioma.tf("etiqueta_marco_actual",
-                                      [ventana.nombreMarco(Tema.marcoPorPartidasGanadas(ventana.statsPartidasGanadas, ventana.statsTieneMarcoBasico))])
-                            color: Tema.colorTexto
-                            font.bold: true
-                            font.pixelSize: 14 * Tema.escala
-                        }
-
-                        Column {
-                            width: parent.width
-                            visible: ventana.statsPartidasGanadas < 50
-                            spacing: 6 * Tema.escala
-                            Row {
-                                width: parent.width
-                                Text {
-                                    width: parent.width - 140 * Tema.escala
-                                    text: Idioma.tf("etiqueta_siguiente_marco_corto",
-                                              [ventana.nombreProximoMarco(ventana.statsPartidasGanadas, ventana.statsTieneMarcoBasico)])
-                                    color: Tema.colorTextoTenue
-                                    font.pixelSize: 11 * Tema.escala
-                                }
-                                Text {
-                                    width: 140 * Tema.escala
-                                    horizontalAlignment: Text.AlignRight
-                                    text: Idioma.tf("etiqueta_victorias_progreso",
-                                              [ventana.statsPartidasGanadas, ventana.proximoUmbralMarco(ventana.statsPartidasGanadas, ventana.statsTieneMarcoBasico)])
-                                    color: Tema.colorTexto
-                                    font.bold: true
-                                    font.pixelSize: 11 * Tema.escala
-                                }
-                            }
-                            Rectangle {
-                                id: pistaProgresoMarcoMovil
-                                width: parent.width
-                                height: 7 * Tema.escala
-                                radius: height / 2
-                                color: Qt.rgba(1, 1, 1, 0.08)
-                                Rectangle {
-                                    width: pistaProgresoMarcoMovil.width * Math.min(1.0,
-                                        (ventana.statsPartidasGanadas - ventana.umbralAnteriorMarco(ventana.statsPartidasGanadas)) /
-                                        Math.max(1, ventana.proximoUmbralMarco(ventana.statsPartidasGanadas, ventana.statsTieneMarcoBasico) - ventana.umbralAnteriorMarco(ventana.statsPartidasGanadas)))
-                                    height: parent.height
-                                    radius: parent.radius
-                                    gradient: Gradient {
-                                        orientation: Gradient.Horizontal
-                                        GradientStop { position: 0.0; color: Qt.lighter(Tema.colorAccent, 1.3) }
-                                        GradientStop { position: 1.0; color: Tema.colorAccent }
-                                    }
-                                    // Sin dithering: cuando está activo esto es un
-                                    // botón DORADO, y los dorados van limpios
-                                    // (2026-09-09) -- ver BotonRelleno.qml.
-                                }
-                            }
-                        }
-                        Text {
-                            width: parent.width
-                            visible: ventana.statsPartidasGanadas >= 50
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.WordWrap
-                            text: Idioma.tf("texto_marco_maximo", [Idioma.t("marco_platino")])
-                            color: Tema.colorAccent
-                            font.bold: true
-                            font.pixelSize: 12 * Tema.escala
-                        }
-                        Text {
-                            width: parent.width
-                            visible: ventana.statsPartidasJugadas === 0
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.WordWrap
-                            text: Idioma.t("texto_ganar_partidas_para_avanzar")
-                            color: Tema.colorTextoTenue
-                            font.pixelSize: 11 * Tema.escala
-                        }
-                    }
-
-                    // ── Roadmap de marcos: TODOS los tiers a la vez, mismo
-                    // criterio que escritorio.
-                    Column {
-                        width: parent.width
-                        spacing: 14 * Tema.escala
-
-                        Text {
-                            text: Idioma.t("titulo_todos_los_marcos")
-                            color: Tema.colorTexto
-                            font.bold: true
-                            font.pixelSize: 14 * Tema.escala
-                        }
-
-                        Column {
-                            width: parent.width
-                            spacing: 8 * Tema.escala
-
-                            Repeater {
-                                model: [
-                                    { tier: "hierro",  etiqueta: Idioma.t("marco_hierro"),  umbral: 1 },
-                                    { tier: "bronce",  etiqueta: Idioma.t("marco_bronce"),  umbral: 5 },
-                                    { tier: "plata",   etiqueta: Idioma.t("marco_plata"),   umbral: 15 },
-                                    { tier: "oro",     etiqueta: Idioma.t("marco_oro"),     umbral: 25 },
-                                    { tier: "platino", etiqueta: Idioma.t("marco_platino"), umbral: 50 }
-                                ]
-                                delegate: Item {
-                                    id: filaMarcoRoadmapMovil
-                                    required property var modelData
-                                    width: parent.width
-                                    height: 64 * Tema.escala
-                                    readonly property bool conseguido: filaMarcoRoadmapMovil.modelData.tier === "hierro"
-                                        ? (ventana.statsPartidasGanadas >= 1 || ventana.statsTieneMarcoBasico)
-                                        : ventana.statsPartidasGanadas >= filaMarcoRoadmapMovil.modelData.umbral
-
-                                    Row {
-                                        // Margen izquierdo -- el anillo del
-                                        // Avatar sangra un 16% más allá de
-                                        // su propio tamano (ver Avatar.qml),
-                                        // sin esto se recorta contra el
-                                        // borde del ScrollView (mismo bug
-                                        // ya arreglado en escritorio).
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 10 * Tema.escala
-                                        anchors.right: parent.right
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 12 * Tema.escala
-
-                                        Avatar {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            letra: ventana.nombreJugador.length > 0 ? ventana.nombreJugador.charAt(0).toUpperCase() : "?"
-                                            accountId: ventana.miAccountId
-                                            tamano: 46 * Tema.escala
-                                            marco: filaMarcoRoadmapMovil.modelData.tier
-                                        }
-                                        Column {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: parent.width - 46 * Tema.escala - 76 * Tema.escala - 2 * parent.spacing
-                                            spacing: 5 * Tema.escala
-                                            Text {
-                                                text: filaMarcoRoadmapMovil.modelData.etiqueta
-                                                color: filaMarcoRoadmapMovil.conseguido ? Tema.colorTexto : Tema.colorTextoTenue
-                                                font.bold: true
-                                                font.pixelSize: 12 * Tema.escala
-                                            }
-                                            Rectangle {
-                                                width: parent.width
-                                                height: 6 * Tema.escala
-                                                radius: height / 2
-                                                color: Qt.rgba(1, 1, 1, 0.08)
-                                                Rectangle {
-                                                    width: parent.width * Math.min(1.0, ventana.statsPartidasGanadas / filaMarcoRoadmapMovil.modelData.umbral)
-                                                    height: parent.height
-                                                    radius: parent.radius
-                                                    color: filaMarcoRoadmapMovil.conseguido ? Tema.colorAccent : Qt.lighter(Tema.colorAccent, 1.3)
-                                                }
-                                            }
-                                        }
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: 76 * Tema.escala
-                                            horizontalAlignment: Text.AlignRight
-                                            text: filaMarcoRoadmapMovil.conseguido ? Idioma.t("texto_conseguido") : (ventana.statsPartidasGanadas + " / " + filaMarcoRoadmapMovil.modelData.umbral)
-                                            color: filaMarcoRoadmapMovil.conseguido ? Tema.colorAccent : Tema.colorTextoTenue
-                                            font.pixelSize: 10 * Tema.escala
-                                            font.bold: filaMarcoRoadmapMovil.conseguido
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // ── Logros -- Fase M1, terminada 2026-09-01 (ver memoria
-                // qt_mobile_progression_port_plan). Port directo del
-                // catálogo de escritorio: se muestran TODOS, desbloqueados
-                // o no (atenuados si no) -- la idea es que se vea qué se
-                // puede conseguir y cómo, no solo lo ya logrado.
-                Column {
-                    width: parent.width
-                    visible: ventana.pestanaCuentaActual === 2
-                    spacing: 12 * Tema.escala
-
-                    Text {
-                        text: Idioma.tf("etiqueta_logros_desbloqueados", [ventana.logrosDesbloqueados(), logrosModel.count])
-                        color: Tema.colorTextoTenue
-                        font.pixelSize: 11 * Tema.escala
-                    }
-                    Text {
-                        visible: ventana.mensajeLogros !== ""
-                        text: Idioma.t(ventana.mensajeLogros)
-                        color: Tema.colorPeligro
-                        font.pixelSize: 11 * Tema.escala
-                    }
-
-                    Repeater {
-                        model: logrosModel
-                        delegate: Rectangle {
-                            id: tarjetaLogroMovil
-                            required property string codigo
-                            required property string rareza
-                            required property int xpRecompensa
-                            required property int desbloqueado
-                            required property int desbloqueadoEn
-                            required property int reclamado
-                            // Conseguido pero sin reclamar: la recompensa espera al botón.
-                            readonly property bool porReclamar: desbloqueado === 1 && reclamado === 0
-                            required property string nombre
-                            required property string descripcion
-
-                            width: parent ? parent.width : 0
-                            height: filaLogroMovil.height + 20 * Tema.escala
-                            radius: 8 * Tema.escala
-                            opacity: desbloqueado ? 1.0 : 0.55
-                            border.width: 1
-                            border.color: porReclamar ? Tema.colorAccent
-                                          : (desbloqueado ? ventana.colorRareza(rareza) : Qt.rgba(1, 1, 1, 0.12))
-                            gradient: Gradient {
-                                GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.4) }
-                                GradientStop { position: 1.0; color: Tema.colorPanel }
-                            }
-                            // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-                            layer.enabled: true
-                            layer.effect: ShaderEffect {
-                                property variant source
-                                property real amplitud: 30.0
-                                fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                            }
-
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.top: parent.top
-                                anchors.bottom: parent.bottom
-                                width: 4 * Tema.escala
-                                radius: 3 * Tema.escala
-                                color: ventana.colorRareza(tarjetaLogroMovil.rareza)
-                            }
-
-                            Row {
-                                id: filaLogroMovil
-                                anchors.left: parent.left
-                                anchors.leftMargin: 16 * Tema.escala
-                                anchors.right: parent.right
-                                anchors.rightMargin: 14 * Tema.escala
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 12 * Tema.escala
-
-                                Rectangle {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 34 * Tema.escala
-                                    height: width
-                                    radius: width / 2
-                                    color: tarjetaLogroMovil.desbloqueado ? ventana.colorRareza(tarjetaLogroMovil.rareza) : "transparent"
-                                    border.width: 1.5
-                                    border.color: ventana.colorRareza(tarjetaLogroMovil.rareza)
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: tarjetaLogroMovil.porReclamar ? "!" : (tarjetaLogroMovil.desbloqueado ? "✓" : tarjetaLogroMovil.rareza.charAt(0).toUpperCase())
-                                        color: tarjetaLogroMovil.desbloqueado ? Tema.colorFondo : ventana.colorRareza(tarjetaLogroMovil.rareza)
-                                        font.bold: true
-                                        font.pixelSize: 14 * Tema.escala
-                                    }
-                                }
-
-                                Column {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: parent.width - 34 * Tema.escala - 12 * Tema.escala - 84 * Tema.escala - 12 * Tema.escala
-                                    spacing: 3 * Tema.escala
-
-                                    Row {
-                                        width: parent.width
-                                        spacing: 6 * Tema.escala
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: tarjetaLogroMovil.nombre
-                                            color: Tema.colorTexto
-                                            font.bold: true
-                                            font.pixelSize: 12 * Tema.escala
-                                        }
-                                        Rectangle {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: etiquetaRarezaTextoMovil.width + 10 * Tema.escala
-                                            height: 14 * Tema.escala
-                                            radius: height / 2
-                                            color: "transparent"
-                                            border.width: 1
-                                            border.color: ventana.colorRareza(tarjetaLogroMovil.rareza)
-                                            Text {
-                                                id: etiquetaRarezaTextoMovil
-                                                anchors.centerIn: parent
-                                                text: ventana.etiquetaRareza(tarjetaLogroMovil.rareza)
-                                                color: ventana.colorRareza(tarjetaLogroMovil.rareza)
-                                                font.pixelSize: 8 * Tema.escala
-                                                font.bold: true
-                                            }
-                                        }
-                                    }
-                                    Text {
-                                        width: parent.width
-                                        text: tarjetaLogroMovil.descripcion
-                                        color: Tema.colorTextoTenue
-                                        font.pixelSize: 10 * Tema.escala
-                                        wrapMode: Text.WordWrap
-                                    }
-                                    Text {
-                                        visible: tarjetaLogroMovil.porReclamar
-                                        width: parent.width
-                                        wrapMode: Text.WordWrap
-                                        text: Idioma.tf("etiqueta_logro_por_reclamar", [tarjetaLogroMovil.xpRecompensa])
-                                        color: Tema.colorAccent
-                                        font.bold: true
-                                        font.pixelSize: 10 * Tema.escala
-                                    }
-                                    Text {
-                                        visible: tarjetaLogroMovil.desbloqueado === 1 && !tarjetaLogroMovil.porReclamar
-                                        text: Idioma.tf("etiqueta_logro_desbloqueado_fecha",
-                                                  [Qt.formatDate(new Date(tarjetaLogroMovil.desbloqueadoEn * 1000), "d MMM yyyy"),
-                                                   tarjetaLogroMovil.xpRecompensa])
-                                        color: ventana.colorRareza(tarjetaLogroMovil.rareza)
-                                        font.pixelSize: 9 * Tema.escala
-                                    }
-                                }
-
-                                BotonRelleno {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 84 * Tema.escala
-                                    visible: tarjetaLogroMovil.porReclamar
-                                    text: Idioma.t("boton_reclamar_logro")
-                                    onClicked: redcliente.reclamarLogro(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, tarjetaLogroMovil.codigo)
-                                }
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 84 * Tema.escala
-                                    horizontalAlignment: Text.AlignRight
-                                    visible: tarjetaLogroMovil.desbloqueado !== 1
-                                    text: ventana.progresoLogro(tarjetaLogroMovil.codigo)
-                                    color: Tema.colorTextoTenue
-                                    font.pixelSize: 10 * Tema.escala
-                                }
-                            }
-                        }
-                    }
-                }
-
+        onEquipar: redcliente.equiparObjeto(servidorHost, servidorPuerto, tokenSesion, "tapete", "tapete_foto", "")
+        onQuitar: redcliente.equiparObjeto(servidorHost, servidorPuerto, tokenSesion, "tapete", "")
+    }
+    PopupRecorteFoto {
+        id: popupRecorteFotoMesa
+        onConfirmado: (cropX, cropY, cropW, cropH) => {
+            const base64 = fotoHelper.recortarRectYCodificar(popupRecorteFotoMesa.archivo, cropX, cropY, cropW, cropH, 1536, 768, 85);
+            if (base64 === "") {
+                ventana.errorFotoMesa = Idioma.t("error_imagen_invalida");
+                return;
             }
-        }
-
-        // ── Personalizar (pestaña 3) -- layout propio, FUERA del
-        // ScrollView de arriba (2026-09-02, pedido explícito: "mismo
-        // principio que en PC, a la hora de... personalizar el avatar
-        // tiene que ser visible... ponlo a la derecha, los elementos a
-        // la izquierda y scrolleables" + "el segundo slider [Texturas/
-        // Efectos/Decoraciones/Títulos]... hay que hacer un mini riel
-        // para estas cosas en movil, para aprovechar la horizontal,
-        // pero no comernos altura"). Antes todo apilado en una Column
-        // (mini-selector horizontal + avatar arriba + rejilla debajo)
-        // dentro del mismo ScrollView que Perfil/Progreso/Logros -- el
-        // avatar se salía de la pantalla al bajar en la rejilla, y el
-        // SelectorSegmentado de 4 opciones quedaba apretado incluso en
-        // escritorio. Ahora: mini-riel vertical (categoría) + rejilla
-        // (scrollea sola) a la izquierda, avatar fijo a la derecha --
-        // ambos Items, no Column, para que la rejilla pueda anclarse al
-        // alto disponible y scrollear de forma nativa.
-        Item {
-            id: panelPersonalizarMovil
-            visible: ventana.pantalla === "Cuenta" && ventana.hayCuenta && ventana.pestanaCuentaActual === 3
-            anchors.fill: parent
-            anchors.margins: 16 * Tema.escala
-            // Vertical a 8 en vez de 16 (2026-09-10): la columna del
-            // mini-riel mide 208 en unidades de escala y en un móvil
-            // apaisado le quedaban 212 de alto -- dos de holgura, y el
-            // brillo del botón activo sale bastante más que eso. Con los
-            // 16 de más, el riel respira. Los márgenes laterales se quedan
-            // en 16, como en Tienda.
-            anchors.topMargin: 8 * Tema.escala
-            anchors.bottomMargin: 8 * Tema.escala
-
-            // (Sin Text de mensajeTienda aquí -- bug real reportado
-            // 2026-09-02: "el mensaje tambien aparece en la
-            // personalizacion, ya que antes teniamos esa funcionalidad
-            // implementada por error". Confirmado, mismo motivo que en
-            // escritorio (ver el comentario ahí): resto de cuando
-            // Personalizar compraba de verdad, antes de que Tienda saliera
-            // a su propia pantalla -- Personalizar solo equipa, un error
-            // de COMPRA no tiene nada que hacer aquí, y al compartir la
-            // property con Tienda se quedaba pegado sin que nada de esta
-            // pestaña lo limpiara.)
-            Row {
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                spacing: 14 * Tema.escala
-
-                // Mini-riel vertical de categoría -- mismo lenguaje visual
-                // que rielNavegacionMovil (caja redondeada, realce de
-                // acento cuando está activa) a tamaño reducido, en vez
-                // del SelectorSegmentado horizontal de antes. Panel de
-                // fondo NUEVO (2026-09-02, pedido explícito: "aun se ve
-                // muy suelto, no se reconoce como una columna de
-                // pestañas") -- antes los 4 botones flotaban sueltos
-                // directo sobre el fondo de la pantalla; ahora viven
-                // DENTRO de una caja propia (mismo degradado/borde que
-                // rielNavegacionMovil, el riel principal) que los agrupa
-                // visualmente en una sola tira, igual que ese riel agrupa
-                // sus propios iconos.
-                // Sin tarjeta propia (2026-09-10, pedido explícito: "quita las
-                // tarjetas hermanas... deja que eso flote en la pestaña
-                // principal", igual que en Tienda). Tuvo una hasta ese día, con
-                // capa de dithering, y esa capa era la que cortaba los botones
-                // "por arriba y por abajo": layer.enabled pinta a sus hijos en una
-                // textura del tamaño del item, así que lo que sobresale se pierde,
-                // y el brillo del botón activo sobresale de sobra. Ahora es un Item
-                // sin capa y sin clip: nada lo recorta.
-                Item {
-                    id: minirielPersonalizarMovil
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: columnaMinirielMovil.width + 16 * Tema.escala
-                    // Las pestañas viven aquí (no en el Repeater) para poder contarlas:
-                    // el alto de cada botón se reparte según cuántas hay y cuánto
-                    // sitio da el panel. Con 5 pestañas y una pantalla apaisada baja,
-                    // el alto natural (46*escala) hacía que el riel entero se saliera
-                    // del panel: "Mesa" por abajo y "Texturas" pisando la barra de
-                    // pestañas de arriba (visto en el móvil, 2026-09-19).
-                    readonly property var etiquetas: [Idioma.t("tab_texturas"), Idioma.t("tab_efectos"), Idioma.t("tab_decoraciones"), Idioma.t("tab_titulos"), Idioma.t("tab_mesa")]
-                    readonly property real altoBoton: Math.max(
-                        32 * Tema.escala,
-                        Math.min(Math.max(Tema.tamanoMinTactil, 46 * Tema.escala),
-                                 (height - (etiquetas.length - 1) * columnaMinirielMovil.spacing - 8 * Tema.escala) / etiquetas.length))
-
-                    Column {
-                        id: columnaMinirielMovil
-                        anchors.centerIn: parent
-                        width: 76 * Tema.escala
-                        spacing: 8 * Tema.escala
-                        Repeater {
-                            model: minirielPersonalizarMovil.etiquetas
-                            // "Ficha de casino" (2026-09-02, diseño A elegido por
-                            // el usuario tras el artifact "Tarjetas de Mesa
-                            // Real") -- activo usa EL MISMO degradado metálico
-                            // de 3 paradas que BotonRelleno ("Iniciar sesión"),
-                            // no un relleno plano nuevo. Envuelto en un Item
-                            // (antes el Rectangle era la raíz del delegate) para
-                            // poder meter la sombra desplazada detrás sin que
-                            // escale junto con el botón.
-                            delegate: Item {
-                                id: envolturaMinirielMovil
-                                required property string modelData
-                                required property int index
-                                readonly property bool activo: envolturaMinirielMovil.index === ventana.pestanaPersonalizarActual
-                                width: columnaMinirielMovil.width
-                                height: minirielPersonalizarMovil.altoBoton
-
-                            // Sombra -- el inactivo queda a ras (sin
-                            // sombra) para que el realce se note por
-                            // contraste, no solo por color. El activo NO
-                            // lleva esta sombra plana -- lleva el brillo
-                            // dorado de verdad de abajo (MultiEffect).
-                            Rectangle {
-                                visible: !envolturaMinirielMovil.activo && areaMinirielMovil.pressed
-                                anchors.fill: parent
-                                anchors.topMargin: 3 * Tema.escala
-                                radius: 10 * Tema.escala
-                                color: "black"
-                                opacity: 0.35
-                            }
-
-                            // Brillo dorado de verdad alrededor del botón
-                            // activo (2026-09-02, pedido explícito tras ver
-                            // el artifact: "en el riel hay bastante
-                            // diferencia... se simula un brillo desde el
-                            // boton"). autoPaddingEnabled reserva sitio de
-                            // sobra para que el resplandor no se recorte
-                            // contra el propio Item (46*escala de alto).
-                            MultiEffect {
-                                anchors.centerIn: botonMinirielMovil
-                                width: botonMinirielMovil.width
-                                height: botonMinirielMovil.height
-                                source: botonMinirielMovil
-                                autoPaddingEnabled: true
-                                shadowEnabled: true
-                                shadowColor: Tema.colorAccent
-                                shadowOpacity: envolturaMinirielMovil.activo ? 0.65 : 0
-                                shadowBlur: 0.7
-                                shadowHorizontalOffset: 0
-                                shadowVerticalOffset: 0
-                                Behavior on shadowOpacity { NumberAnimation { duration: 120 } }
-                            }
-
-                            Rectangle {
-                                id: botonMinirielMovil
-                                anchors.fill: parent
-                                radius: 10 * Tema.escala
-                                color: "transparent"
-                                scale: areaMinirielMovil.pressed ? 0.96 : 1.0
-                                Behavior on scale { NumberAnimation { duration: 100 } }
-                                // Degradado + dithering en un Rectangle HIJO, no
-                                // aquí -- ver el comentario largo en
-                                // SelectorSegmentado.qml. Resumen: el MultiEffect
-                                // de arriba usa "source: botonMinirielMovil", y
-                                // ponerle layer.effect al propio item que otro
-                                // efecto captura hace que el MultiEffect pinte su
-                                // propia copia encogida encima. Aquí se veía peor
-                                // que en el selector porque el botón lleva texto
-                                // dentro: salía DOS VECES, a dos tamaños (bug real
-                                // reportado 2026-09-09 con capturas -- "Texturas",
-                                // "Efectos", "Decoraciones" y "Títulos"
-                                // duplicados).
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: parent.radius
-                                    gradient: Gradient {
-                                        GradientStop {
-                                            position: 0.0
-                                            color: envolturaMinirielMovil.activo ? Qt.lighter(Tema.colorAccent, 1.35) : Qt.rgba(1, 1, 1, 0.045)
-                                        }
-                                        GradientStop {
-                                            position: 0.5
-                                            color: envolturaMinirielMovil.activo ? Tema.colorAccent : Qt.rgba(0, 0, 0, 0.1)
-                                        }
-                                        GradientStop {
-                                            position: 1.0
-                                            color: envolturaMinirielMovil.activo ? Qt.darker(Tema.colorAccent, 1.2) : Qt.rgba(0, 0, 0, 0.2)
-                                        }
-                                    }
-                                    // El borde va AQUÍ, no en el padre: un
-                                    // Rectangle pinta su borde antes que a
-                                    // sus hijos, así que un hijo que lo
-                                    // llena entero se lo comería.
-                                    border.width: 1
-                                    // Antes rgba(1,1,1,.35) -- blanco puro sobre
-                                    // dorado se veía como un anillo grisáceo
-                                    // (bug real reportado 2026-09-02). Un dorado
-                                    // más claro que el propio relleno, no blanco.
-                                    border.color: envolturaMinirielMovil.activo ? Qt.lighter(Tema.colorAccent, 1.6) : Tema.colorBorde
-                                    // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-                                    layer.enabled: true
-                                    layer.effect: ShaderEffect {
-                                        property variant source
-                                        property real amplitud: 3.0
-                                        fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                                    }
-                                }
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    width: parent.width - 8 * Tema.escala
-                                    horizontalAlignment: Text.AlignHCenter
-                                    wrapMode: Text.WordWrap
-                                    text: envolturaMinirielMovil.modelData
-                                    font.bold: envolturaMinirielMovil.activo
-                                    color: envolturaMinirielMovil.activo ? Tema.colorPanel : Tema.colorTextoTenue
-                                    font.pixelSize: 10 * Tema.escala
-                                }
-                                MouseArea {
-                                    id: areaMinirielMovil
-                                    anchors.fill: parent
-                                    onClicked: ventana.pestanaPersonalizarActual = envolturaMinirielMovil.index
-                                }
-                            }
-                        }
-                    }
-                } // fin de columnaMinirielMovil
-                } // fin de minirielPersonalizarMovil
-
-                // Catálogo de lo ya poseído -- llena el resto del alto
-                // disponible y scrollea de forma nativa (GridView es un
-                // Flickable), ya no comparte scroll con el avatar.
-                Item {
-                    id: columnaGridPersonalizarMovil
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: parent.width - minirielPersonalizarMovil.width - columnaPreviewPersonalizarMovil.width - parent.spacing * 2
-
-                    Text {
-                        anchors.top: parent.top
-                        width: parent.width
-                        visible: ventana.itemsPersonalizar.length === 0
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
-                        text: Idioma.t("vacio_personalizar")
-                        color: Tema.colorTextoTenue
-                        font.pixelSize: 12 * Tema.escala
-                    }
-                    GridView {
-                        id: gridPersonalizarMovil
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        visible: ventana.itemsPersonalizar.length > 0
-                        clip: true
-                        // TODAS las categorías usan ya la tarjeta compacta
-                        // (2026-09-02, pedido explícito: "las decoraciones
-                        // ya estan bien hechas... en todos los cosmeticos
-                        // debe ser igual") -- antes solo Decoraciones,
-                        // Texturas/Efectos/Títulos se habían quedado con
-                        // la tarjeta grande de botón, "se ven feos".
-                        cellWidth: Math.floor(width / Math.max(1, Math.floor(width / (92 * Tema.escala))))
-                        cellHeight: 92 * Tema.escala
-                        model: ventana.itemsPersonalizar
-                        delegate: Item {
-                            id: celdaPersonalizarMovil
-                            required property string codigo
-                            required property string categoria
-                            required property string nombre
-                            required property string rareza
-                            required property int equipado
-                            width: gridPersonalizarMovil.cellWidth
-                            height: gridPersonalizarMovil.cellHeight
-
-                            // "Ficha de casino" (2026-09-02, diseño A
-                            // elegido por el usuario tras el artifact
-                            // "Tarjetas de Mesa Real") -- sombra desplazada
-                            // barata (mismo criterio que BarraSuperior.qml),
-                            // SIN escalar con la tarjeta.
-                            Rectangle {
-                                anchors.fill: parent
-                                anchors.margins: 5 * Tema.escala
-                                anchors.topMargin: 5 * Tema.escala + 3 * Tema.escala
-                                radius: 8 * Tema.escala
-                                color: "black"
-                                opacity: 0.35
-                            }
-
-                            Rectangle {
-                                id: tarjetaPersonalizarMovil
-                                anchors.fill: parent
-                                anchors.margins: 5 * Tema.escala
-                                radius: 8 * Tema.escala
-                                // Tarjeta compacta, sin botones, se toca
-                                // para equipar/desequipar -- pedido
-                                // explícito 2026-09-02: "quita el boton...
-                                // pulsando encima añade una animacion
-                                // igual a la tienda... la diferencia de
-                                // brillo... es lenguaje no textual
-                                // suficiente... en todos los cosmeticos
-                                // debe ser igual" (antes solo Decoraciones,
-                                // ahora las 4 categorías por igual).
-                                // Bug real reportado 2026-09-02: "la caja
-                                // se queda igual, solo se desequipa" -- el
-                                // borde de "no equipado" copiaba el de "no
-                                // poseído" de la Tienda (negro
-                                // semitransparente), que en tema oscuro se
-                                // confunde con el fondo y parece que la
-                                // tarjeta entera desaparece. Aquí TODO lo
-                                // que se ve ya es tuyo (itemsPersonalizar
-                                // solo lista poseído===1) -- el borde
-                                // SIEMPRE debe notarse, solo cambia de
-                                // intensidad según esté puesto o no.
-                                border.width: celdaPersonalizarMovil.equipado ? 1.8 : 1.2
-                                border.color: celdaPersonalizarMovil.equipado ? Tema.colorAccent : Qt.darker(Tema.colorAccent, 1.8)
-                                gradient: Gradient {
-                                    GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.65) }
-                                    GradientStop { position: 0.18; color: Qt.lighter(Tema.colorPanel, 1.4) }
-                                    GradientStop { position: 1.0; color: Tema.colorPanel }
-                                }
-                                // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-                                layer.enabled: true
-                                layer.effect: ShaderEffect {
-                                    property variant source
-                                    property real amplitud: 30.0
-                                    fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                                }
-                                // Mismo encogido reactivo que la Tienda al
-                                // tocar.
-                                scale: areaTogglePersonalizarMovil.pressed ? 0.97 : 1.0
-                                Behavior on scale { NumberAnimation { duration: 100 } }
-
-                                // Hilo dorado por dentro del bisel exterior
-                                // -- el "doble bisel" de ficha de casino.
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: 2 * Tema.escala
-                                    radius: parent.radius - 2 * Tema.escala
-                                    color: "transparent"
-                                    border.width: 1
-                                    border.color: Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b,
-                                                           celdaPersonalizarMovil.equipado ? 0.55 : 0.28)
-                                }
-
-                                // Toca la tarjeta entera para equipar/
-                                // desequipar. Lateral no elige lado a
-                                // mano: si ya está puesta (en cualquiera de
-                                // los dos huecos) la quita; si no, va al
-                                // primer hueco libre (o sobreescribe el
-                                // izquierdo si los dos están ocupados) --
-                                // mismo criterio de reparto que ya usa
-                                // adminConcederItem(). El resto de
-                                // categorías (un único hueco) alterna
-                                // Equipar/Quitar sin más.
-                                MouseArea {
-                                    id: areaTogglePersonalizarMovil
-                                    anchors.fill: parent
-                                    onClicked: {
-                                        if (celdaPersonalizarMovil.categoria === "decoracion_lateral") {
-                                            // Ventana de lado (izquierda/derecha/ambos) y material.
-                                            popupAcabado.abrirLateral(celdaPersonalizarMovil.codigo, celdaPersonalizarMovil.nombre,
-                                                ventana.marcoPropio,
-                                                redcliente.loadoutMarco.decoracionLateral1 === celdaPersonalizarMovil.codigo,
-                                                redcliente.loadoutMarco.decoracionLateral2 === celdaPersonalizarMovil.codigo);
-                                        } else if (celdaPersonalizarMovil.categoria === "tapete"
-                                                   || celdaPersonalizarMovil.categoria === "tapete_borde") {
-                                            // Ventana de color/madera (equipar, cambiar o quitar).
-                                            ventana.abrirPopupTapete(celdaPersonalizarMovil.codigo);
-                                        } else {
-                                            ventana.equiparConAcabado(celdaPersonalizarMovil.categoria,
-                                                celdaPersonalizarMovil.equipado === 1 ? "" : celdaPersonalizarMovil.codigo);
-                                        }
-                                    }
-                                }
-
-                                // Icono + nombre corto, sin texto de estado
-                                // ni botón -- el brillo del borde de arriba
-                                // ya dice si está puesto. Títulos no tienen
-                                // icono (rutaIconoObjetoTienda() nunca
-                                // devuelve uno para "titulo") -- en su
-                                // lugar el propio nombre se pinta con el
-                                // mismo lenguaje "material" que CajaTitulo
-                                // (color por rareza, cursiva), para que la
-                                // tarjeta no se quede con un hueco vacío
-                                // arriba.
-                                Column {
-                                    anchors.centerIn: parent
-                                    width: parent.width - 10 * Tema.escala
-                                    spacing: 4 * Tema.escala
-                                    Image {
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        visible: source.toString() !== ""
-                                        width: visible ? 38 * Tema.escala : 0
-                                        height: width
-                                        fillMode: Image.PreserveAspectFit
-                                        smooth: true
-                                        // mipmap aunque sea pequeña: Qt comparte la textura de un
-                                        // PNG entre todas las Image que lo cargan -- ver el
-                                        // comentario gemelo en qml/Main.qml.
-                                        mipmap: true
-                                        source: ventana.rutaIconoObjetoTienda(celdaPersonalizarMovil.codigo, celdaPersonalizarMovil.categoria)
-                                    }
-                                    // Hueco de tamaño FIJO para el tapete: con el ancho
-                                    // ligado a "visible" el Column calculaba mal su alto y
-                                    // la miniatura + el nombre se salían por abajo de la
-                                    // tarjeta (visto en el móvil, 2026-09-19).
-                                    Item {
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        visible: celdaPersonalizarMovil.categoria === "tapete"
-                                                 || celdaPersonalizarMovil.categoria === "tapete_borde"
-                                        width: 64 * Tema.escala
-                                        height: 32 * Tema.escala
-                                        // Un borde se enseña sobre una base neutra (rombos) para
-                                        // que se note lo que añade, no lo que ya tenías de base.
-                                        Tapete {
-                                            anchors.fill: parent
-                                            miniatura: true
-                                            preset: celdaPersonalizarMovil.categoria === "tapete_borde"
-                                                    ? "tapete_rombos" : celdaPersonalizarMovil.codigo
-                                            bordePreset: celdaPersonalizarMovil.categoria === "tapete_borde"
-                                                         ? celdaPersonalizarMovil.codigo : ""
-                                        }
-                                    }
-                                    // Nombre normal (todo salvo títulos).
-                                    Text {
-                                        visible: celdaPersonalizarMovil.categoria !== "titulo"
-                                        width: parent.width
-                                        horizontalAlignment: Text.AlignHCenter
-                                        elide: Text.ElideRight
-                                        text: celdaPersonalizarMovil.nombre
-                                        color: Tema.colorTexto
-                                        font.pixelSize: 10 * Tema.escala
-                                    }
-                                    // Títulos: mismo lenguaje "material" que
-                                    // CajaTitulo (color por rareza, cursiva,
-                                    // fuente elegante) -- sin esto se
-                                    // quedaban con un nombre gris igual que
-                                    // cualquier otro objeto, perdiendo la
-                                    // identidad visual que ya tienen en el
-                                    // resto de la app.
-                                    Text {
-                                        visible: celdaPersonalizarMovil.categoria === "titulo"
-                                        width: parent.width
-                                        horizontalAlignment: Text.AlignHCenter
-                                        elide: Text.ElideRight
-                                        text: celdaPersonalizarMovil.nombre
-                                        color: ventana.colorRareza(celdaPersonalizarMovil.rareza)
-                                        font.italic: true
-                                        font.family: Tema.fuenteElegante
-                                        font.pixelSize: 11 * Tema.escala
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Avatar fijo a la derecha, con el loadout REAL (sin
-                // previsualización -- no hay "hover" táctil).
-                Column {
-                    id: columnaPreviewPersonalizarMovil
-                    anchors.top: parent.top
-                    width: 180 * Tema.escala
-                    spacing: 12 * Tema.escala
-
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: Idioma.t(ventana.pestanaPersonalizarActual === 4 ? "titulo_tu_mesa" : "titulo_tu_avatar")
-                        color: Tema.colorTextoMuyTenue
-                        font.pixelSize: 10 * Tema.escala
-                        font.letterSpacing: 1
-                    }
-                    Item {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 80 * Tema.escala * 2.1
-                        // En la pestaña Mesa hace falta más alto: tapete y carta
-                        // van uno debajo del otro, sin solaparse.
-                        height: (ventana.pestanaPersonalizarActual === 4 ? 150 : 130) * Tema.escala
-                        // Reverso de cartas -- en la pestaña "Reversos" el
-                        // avatar no pinta nada, se SUSTITUYE por la carta
-                        // entera (mismo criterio que escritorio, 2026-09-17).
-                        // Sin hover en móvil: muestra directamente el que ya
-                        // llevas puesto de verdad, sin valorPreview().
-                        Avatar {
-                            visible: ventana.pestanaPersonalizarActual !== 4
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.bottom: parent.bottom
-                            letra: ventana.nombreJugador.length > 0 ? ventana.nombreJugador.charAt(0).toUpperCase() : "?"
-                            accountId: ventana.miAccountId
-                            tamano: 80 * Tema.escala
-                            marco: Tema.marcoPorPartidasGanadas(ventana.statsPartidasGanadas, ventana.statsTieneMarcoBasico)
-                            textura: redcliente.loadoutMarco.textura || ""
-                            efecto: redcliente.loadoutMarco.efecto || ""
-                            decoracionLateral1: redcliente.loadoutMarco.decoracionLateral1 || ""
-                            decoracionLateral2: redcliente.loadoutMarco.decoracionLateral2 || ""
-                            decoracionSuperior: redcliente.loadoutMarco.decoracionSuperior || ""
-                            acabadoLateral1: redcliente.loadoutMarco.acabadoLateral1 || ""
-                            acabadoLateral2: redcliente.loadoutMarco.acabadoLateral2 || ""
-                            acabadoSuperior: redcliente.loadoutMarco.acabadoSuperior || ""
-                        }
-                        // Mesa: tapete con la carta encima, lo que llevas equipado.
-                        Item {
-                            visible: ventana.pestanaPersonalizarActual === 4
-                            anchors.fill: parent
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 8 * Tema.escala
-                                Tapete {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 140 * Tema.escala
-                                    height: 70 * Tema.escala
-                                    preset: redcliente.loadoutMarco.tapete || ""
-                                    bordePreset: redcliente.loadoutMarco.tapeteBorde || ""
-                                    fotoBase64: ventana.fotoMiaMesa
-                                }
-                                Carta {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 42 * Tema.escala
-                                    height: 56 * Tema.escala
-                                    reversoSkin: redcliente.loadoutMarco.reversoCarta || ""
-                                }
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    visible: ventana.subiendoFotoMesa
-                                    text: Idioma.t("texto_subiendo_foto")
-                                    color: Tema.colorTextoTenue
-                                    font.pixelSize: 12 * Tema.escala
-                                }
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 200 * Tema.escala
-                                    horizontalAlignment: Text.AlignHCenter
-                                    wrapMode: Text.WordWrap
-                                    visible: !ventana.tengoTapeteFoto
-                                    text: Idioma.t("texto_tapete_foto_requiere_compra")
-                                    color: Tema.colorTextoTenue
-                                    font.pixelSize: 11 * Tema.escala
-                                }
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 200 * Tema.escala
-                                    horizontalAlignment: Text.AlignHCenter
-                                    wrapMode: Text.WordWrap
-                                    visible: ventana.errorFotoMesa !== ""
-                                    text: ventana.errorFotoMesa
-                                    color: Tema.colorPeligro
-                                    font.pixelSize: 11 * Tema.escala
-                                }
-                            }
-                        }
-                    }
-                    CajaTitulo {
-                        visible: ventana.pestanaPersonalizarActual !== 4
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        readonly property var infoTituloPropioMovil: ventana.objetoTiendaPorCodigo(redcliente.loadoutMarco.titulo || "")
-                        nombre: infoTituloPropioMovil ? infoTituloPropioMovil.nombre : ""
-                        colorTier: ventana.colorRareza(infoTituloPropioMovil ? infoTituloPropioMovil.rareza : "")
-                    }
-                }
-            }
+            ventana.subiendoFotoMesa = true;
+            redcliente.subirFotoMesa(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, base64, ventana.huecoFotoMesaPendiente);
         }
     }
 
-    // ── Pantalla Tienda (Fase M2 del port de progresión a móvil,
-    // 2026-09-01, ver memoria qt_mobile_progression_port_plan) -- pantalla
-    // propia en el riel, port directo de escritorio (catálogo con
-    // búsqueda + selector de carta + comprar/equipar), mismo criterio
-    // "cabecera fija, panel con scroll" que Cuenta. Diferencia deliberada
-    // (mismo criterio ya fijado en Personalizar, Fase M1): SIN
-    // previsualización al tocar una tarjeta -- no hay "hover" táctil, el
-    // avatar de arriba pinta directo el loadout REAL, no lo que estés
-    // mirando. Apilado (avatar arriba, catálogo debajo) en vez del Row
-    // lateral de escritorio -- el panel es más estrecho en móvil, mismo
-    // criterio que Personalizar.
-    BarraSuperior {
-        id: barraTiendaMovil
-        visible: ventana.pantalla === "Tienda"
-        anchors.top: parent.top
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        textoCentro: Idioma.t("titulo_tienda")
-        // Saldo de Tréboles en la barra superior, junto a Ajustes --
-        // mejor sitio que dentro del catálogo (pedido explícito
-        // 2026-09-02). -1 mientras no hay sesión (invitado no compra).
-        treboles: ventana.tokenSesion !== "" ? ventana.statsTreboles : -1
-        onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
-    }
-    // ── Tienda: invitados ven un aviso + acceso a login/registro, mismo
-    // criterio que Cuenta/Social. ────────────────────────────────────────
-    Column {
-        visible: ventana.pantalla === "Tienda" && ventana.tokenSesion === ""
-        anchors.centerIn: parent
-        anchors.horizontalCenterOffset: rielNavegacionMovil.width / 2
-        spacing: 12 * Tema.escala
-        width: Math.min(340 * Tema.escala, ventana.width - rielNavegacionMovil.width - 60 * Tema.escala)
-
-        Text {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            text: Idioma.t("tienda_invitado_aviso")
-            color: Tema.colorTextoTenue
-            font.pixelSize: 13 * Tema.escala
-        }
-        BotonRelleno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_iniciar_sesion")
-            onClicked: { ventana.mensajeErrorLogin = ""; ventana.pantalla = "Login"; }
-        }
-        BotonContorno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_crear_cuenta")
-            onClicked: { ventana.mensajeErrorLogin = ""; ventana.pantalla = "Registro"; }
-        }
-    }
-
-    // Selector Marco/Perfil FIJO, fuera del ScrollView -- mismo criterio
-    // que tabsCuentaMovil. Sin título "Tienda" (pedido explícito
-    // 2026-09-02: "borra el titulo superior asi ganamos altura, el
-    // titulo ya lo incluye la barra superior") -- barraTiendaMovil ya
-    // dice "Tienda" en su textoCentro, era el mismo texto dos veces.
-    // El buscador comparte fila con el selector Marco/Perfil en vez de
-    // ocupar una suya dentro del panel (pedido explícito 2026-09-09: "el
-    // móvil tiene poca altura, vamos a esconder la barra de búsqueda en un
-    // botón para desplegar cuando se necesite"). Así el buscador pasa a
-    // costar CERO alto: la fila ya existía.
-    //
-    // La lupa se pinta rellena cuando hay una búsqueda puesta -- sin la
-    // caja a la vista, es lo único que delata que el catálogo está
-    // filtrado, y "no encuentro un objeto que sé que tengo" por un filtro
-    // olvidado sería un mal rato tonto. Pulsarla reabre el campo con el
-    // texto dentro, así que vaciarlo y aceptar es cómo se quita.
-    Row {
-        id: cabeceraTiendaMovil
+    // ── Pantalla Tienda ──────────────────────────────────────────────────
+    // Catálogo y personalización son la misma pantalla (Escaparate.qml).
+    Escaparate {
         visible: ventana.pantalla === "Tienda" && ventana.tokenSesion !== ""
-        anchors.top: barraTiendaMovil.bottom
-        anchors.topMargin: 10 * Tema.escala
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
-        spacing: 8 * Tema.escala
-
-        SelectorSegmentado {
-            width: parent.width - botonBusquedaTiendaMovil.width - parent.spacing
-            opciones: [Idioma.t("tab_marco"), Idioma.t("tab_mesa"), Idioma.t("tab_perfil")]
-            seleccionado: ventana.pestanaTiendaActual
-            onElegido: (indice) => {
-                ventana.pestanaTiendaActual = indice;
-                // Mismo bug real que escritorio 2026-09-02 ("el mensaje no
-                // desaparece"): un error de compra/equipar se quedaba
-                // pegado al cambiar de Marco a Perfil (o viceversa).
-                ventana.mensajeTienda = "";
-                ventana.reordenarTienda();
-                // Cada pestaña empieza desde arriba (2026-10-04).
-                gridTiendaMovil.positionViewAtBeginning();
-            }
-        }
-
-        MarcoRelieve {
-            id: botonBusquedaTiendaMovil
-            readonly property bool filtrando: ventana.busquedaTienda !== ""
-            width: Tema.tactil
-            height: Tema.tactil
-            radioMarco: 10 * Tema.escala
-            pulsado: areaBusquedaTiendaMovil.pressed
-            colorBase: botonBusquedaTiendaMovil.filtrando ? Tema.colorAccent : Tema.colorPanel
-
-            IconoLupa {
-                anchors.centerIn: parent
-                width: 19 * Tema.escala
-                height: width
-                color: botonBusquedaTiendaMovil.filtrando ? Tema.colorPanel : Tema.colorAccent
-            }
-            MouseArea {
-                id: areaBusquedaTiendaMovil
-                anchors.fill: parent
-                onClicked: campoBusquedaTiendaMovilPopup.abrir(ventana.busquedaTienda)
-            }
-            CampoEmergente {
-                id: campoBusquedaTiendaMovilPopup
-                parent: Overlay.overlay
-                etiqueta: Idioma.t("etiqueta_buscar_tienda_movil")
-                onAceptado: (texto) => {
-                    ventana.busquedaTienda = texto;
-                    ventana.reordenarTienda();
-                }
-            }
-        }
+        anchors.fill: parent
+        Binding on filas { when: ventana.pantalla === "Tienda"; value: ventana.calcularFilasTienda(); restoreMode: Binding.RestoreNone }
+        seccion: ventana.pestanaTiendaActual
+        soloMio: ventana.tiendaSoloMio
+        busqueda: ventana.busquedaTienda
+        nivel: ventana.progresoNivelActual.nivel
+        treboles: ventana.statsTreboles
+        mensaje: ventana.mensajeTienda !== "" ? ventana.resolverMensajeServidor(ventana.mensajeTienda) : ventana.errorFotoMesa
+        nota: ventana.subiendoFotoMesa ? Idioma.t("texto_subiendo_foto") : ""
+        verCodigos: ventana.statsEsAdmin === true
+        rutaIcono: ventana.rutaIconoObjetoTienda
+        colorRareza: ventana.colorRareza
+        nombreJugador: ventana.nombreJugador
+        accountId: ventana.miAccountId
+        marco: ventana.marcoPropio
+        loadout: redcliente.loadoutMarco
+        fotoMesa: ventana.fotoMiaMesa
+        cartaBaraja: ventana.infoCartaSeleccionada()
+        quedaTemporada: ventana.hayTemporada ? Temporadas.queda(ventana.temporada.termina, ventana.ahora) : ""
+        onSeccionElegida: (indice) => { ventana.pestanaTiendaActual = indice; ventana.mensajeTienda = ""; }
+        onSoloMioElegido: (si) => ventana.tiendaSoloMio = si
+        onBuscar: (texto) => ventana.busquedaTienda = texto
+        onComprar: (codigo) => redcliente.comprarObjeto(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, codigo)
+        onPoner: (codigo, categoria) => ventana.ponerObjeto(codigo, categoria)
+        onQuitar: (codigo, categoria) => ventana.quitarObjeto(codigo, categoria)
+        onElegirCarta: popupSeleccionCarta.open()
+        onAtras: ventana.atras()
     }
 
-    Rectangle {
-        id: panelTiendaMovil
-        visible: ventana.pantalla === "Tienda" && ventana.tokenSesion !== ""
-        anchors.top: cabeceraTiendaMovil.bottom
-        anchors.topMargin: 8 * Tema.escala
-        anchors.left: rielNavegacionMovil.right
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 16 * Tema.escala
-        radius: 8 * Tema.escala
-        // LISO a propósito, sin degradado ni textura de tapete
-        // (2026-09-09, pedido explícito): "en los sitios que tengan fondo
-        // tapete y encima tarjetas con textura tapete, el fondo sea sin
-        // esa textura, resalta las tarjetas y se diferencia mejor". Este
-        // panel es justo eso -- el fondo sobre el que van las tarjetas de
-        // amigos / objetos / estadísticas, que sí llevan su fieltro.
-        //
-        // Antes de llegar aquí pasó por dos intentos que sobran, pero que
-        // conviene no repetir: un degradado corto SIN dithering (bandeó, y
-        // el escalón se veía como "una línea drástica de cambio de color"
-        // cruzando la tarjeta) y luego uno con dithering en un hijo. El
-        // segundo funcionaba; simplemente, liso queda mejor.
-        color: Tema.colorPanel
-        border.width: 1
-        border.color: Tema.colorBorde
-
-        // Avatar fijo a la DERECHA, catálogo a la izquierda y scrolleable
-        // dentro de sí mismo -- mismo principio que escritorio (2026-09-02,
-        // pedido explícito: "a la hora de comprar o personalizar el avatar
-        // tiene que ser visible... ponlo a la derecha, los elementos a la
-        // izquierda y scrolleables"). Antes todo apilado en una única
-        // Column dentro de un ScrollView -- en landscape móvil, con menos
-        // alto que una ventana de escritorio, el avatar se salía de la
-        // pantalla en cuanto el catálogo crecía un poco.
-        Item {
-            anchors.fill: parent
-            anchors.margins: 16 * Tema.escala
-
-            Row {
-                anchors.fill: parent
-                spacing: 16 * Tema.escala
-
-                Item {
-                    id: columnaCatalogoTiendaMovil
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: parent.width - columnaPreviewTiendaMovil.width - parent.spacing
-
-                    Column {
-                        id: cabeceraCatalogoTiendaMovil
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        spacing: 8 * Tema.escala
-
-                        // La caja de búsqueda vivía AQUÍ y se comía una fila
-                        // entera (suelo táctil de 44px + separación) encima
-                        // del catálogo. Desde 2026-09-09 es un botón de lupa
-                        // en cabeceraTiendaMovil, compartiendo fila con el
-                        // selector Marco/Perfil -- ver allí el porqué. Esta
-                        // Column se queda solo con el mensaje de error, que
-                        // casi siempre está vacío y entonces no ocupa alto.
-
-                        Text {
-                            width: parent.width
-                            visible: ventana.mensajeTienda !== ""
-                            wrapMode: Text.WordWrap
-                            color: Tema.colorPeligro
-                            text: ventana.resolverMensajeServidor(ventana.mensajeTienda)
-                            font.pixelSize: 11 * Tema.escala
-                        }
-                    }
-
-                // Catálogo en tarjetas -- mismo lenguaje visual que
-                // gridPersonalizarMovil, con precio/nivel y el botón
-                // Comprar que Personalizar no necesita. Llena el resto del
-                // alto disponible y scrollea de forma nativa (ya no
-                // comparte scroll con el avatar de al lado).
-                GridView {
-                    id: gridTiendaMovil
-                    anchors.top: cabeceraCatalogoTiendaMovil.bottom
-                    anchors.topMargin: 10 * Tema.escala
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    clip: true
-                    cellWidth: Math.floor(width / Math.max(1, Math.floor(width / (190 * Tema.escala))))
-                    // 156 → 104*escala (2/3, pedido explícito 2026-09-02)
-                    // -- solo hizo falta bajarla tanto porque el merge de
-                    // nombre+precio/nivel en una línea (ver más abajo)
-                    // libera una fila entera.
-                    cellHeight: 104 * Tema.escala
-                    model: tiendaModel
-                    delegate: Item {
-                        id: celdaTiendaMovil
-                        required property string codigo
-                        required property string categoria
-                        required property int precioTreboles
-                        required property int nivelMinimo
-                        required property int esDeLogro
-                        required property int poseido
-                        required property int equipado
-                        required property string nombre
-                        required property string logroNombre
-                        width: gridTiendaMovil.cellWidth
-                        height: gridTiendaMovil.cellHeight
-
-                        // "Ficha de casino" (2026-09-02, diseño A elegido
-                        // por el usuario tras el artifact "Tarjetas de Mesa
-                        // Real") -- sombra desplazada barata (mismo
-                        // criterio que BarraSuperior.qml), SIN escalar con
-                        // la tarjeta: al hundirse en el tap, la sombra se
-                        // queda fija y asoma más, como si se hundiera de
-                        // verdad en el fieltro.
-                        Rectangle {
-                            anchors.fill: parent
-                            anchors.margins: 5 * Tema.escala
-                            anchors.topMargin: 5 * Tema.escala + 3 * Tema.escala
-                            radius: 8 * Tema.escala
-                            color: "black"
-                            opacity: 0.35
-                        }
-
-                        Rectangle {
-                            anchors.fill: parent
-                            anchors.margins: 5 * Tema.escala
-                            radius: 8 * Tema.escala
-                            border.width: celdaTiendaMovil.equipado ? 1.8 : (celdaTiendaMovil.poseido ? 1.2 : 1)
-                            border.color: celdaTiendaMovil.equipado ? Tema.colorAccent
-                                          : (celdaTiendaMovil.poseido ? Qt.darker(Tema.colorAccent, 1.8) : Qt.rgba(0, 0, 0, 0.4))
-                            gradient: Gradient {
-                                GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.65) }
-                                GradientStop { position: 0.18; color: Qt.lighter(Tema.colorPanel, 1.4) }
-                                GradientStop { position: 1.0; color: Tema.colorPanel }
-                            }
-                            // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-                            layer.enabled: true
-                            layer.effect: ShaderEffect {
-                                property variant source
-                                property real amplitud: 30.0
-                                fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-                            }
-                            // Se encoge mientras se toca -- pedido explícito
-                            // 2026-09-02, "el equivalente" al encogido de
-                            // escritorio al pasar el ratón por encima
-                            // (mismos números: 0.97, 100ms).
-                            scale: zonaTapPreviewMovil.pressed ? 0.97 : 1.0
-                            Behavior on scale { NumberAnimation { duration: 100 } }
-
-                            // Hilo dorado por dentro del bisel exterior --
-                            // el "doble bisel" de ficha de casino.
-                            Rectangle {
-                                anchors.fill: parent
-                                anchors.margins: 2 * Tema.escala
-                                radius: parent.radius - 2 * Tema.escala
-                                color: "transparent"
-                                border.width: 1
-                                border.color: Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b,
-                                                       celdaTiendaMovil.equipado ? 0.6 : (celdaTiendaMovil.poseido ? 0.32 : 0.14))
-                            }
-
-                            // Previsualización en vivo al TOCAR la tarjeta
-                            // (no el botón Comprar/Equipar) -- se limpia sola
-                            // al soltar, mismo criterio "sin estado pegajoso"
-                            // que escritorio (ver ventana.valorPreview()).
-                            // Declarada ANTES que la Column de contenido para
-                            // quedar POR DEBAJO en el z-order -- los botones
-                            // de dentro (con su propia MouseArea) siguen
-                            // recibiendo su toque sin que esto se lo coma.
-                            MouseArea {
-                                id: zonaTapPreviewMovil
-                                anchors.fill: parent
-                                onPressed: {
-                                    if (celdaTiendaMovil.codigo === "_baraja") {
-                                        if (ventana.cartaSeleccionada === "") return;
-                                        ventana.fijarPreview("decoracion_lateral", ventana.cartaSeleccionada);
-                                        return;
-                                    }
-                                    ventana.fijarPreview(celdaTiendaMovil.categoria, celdaTiendaMovil.codigo);
-                                }
-                                onReleased: {
-                                    var codigoDePreview = celdaTiendaMovil.codigo === "_baraja" ? ventana.cartaSeleccionada : celdaTiendaMovil.codigo;
-                                    if (ventana.previewCodigo === codigoDePreview) {
-                                        ventana.previewCodigo = "";
-                                        ventana.previewCategoria = "";
-                                    }
-                                }
-                                onCanceled: {
-                                    var codigoDePreview = celdaTiendaMovil.codigo === "_baraja" ? ventana.cartaSeleccionada : celdaTiendaMovil.codigo;
-                                    if (ventana.previewCodigo === codigoDePreview) {
-                                        ventana.previewCodigo = "";
-                                        ventana.previewCategoria = "";
-                                    }
-                                }
-                            }
-
-                            Column {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 10 * Tema.escala
-                                spacing: 4 * Tema.escala
-
-                                // Nombre + precio/nivel EN LA MISMA línea
-                                // (2026-09-02, pedido explícito: "podemos
-                                // poner el coste en treboles y el nivel al
-                                // lado del nombre, el efecto de
-                                // secundariedad lo tiene porque usa un
-                                // color mas apagado") -- antes eran dos
-                                // filas separadas; el color apagado ya
-                                // distingue lo secundario sin necesitar su
-                                // propia fila, y así la tarjeta baja de
-                                // altura de verdad.
-                                Row {
-                                    width: parent.width
-                                    spacing: 6 * Tema.escala
-                                    Image {
-                                        id: miniaturaTiendaMovil
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        visible: source.toString() !== ""
-                                        width: visible ? 18 * Tema.escala : 0
-                                        height: width
-                                        fillMode: Image.PreserveAspectFit
-                                        smooth: true
-                                        // mipmap aunque sea pequeña: Qt comparte la textura de un
-                                        // PNG entre todas las Image que lo cargan -- ver el
-                                        // comentario gemelo en qml/Main.qml.
-                                        mipmap: true
-                                        source: ventana.rutaIconoObjetoTienda(celdaTiendaMovil.codigo, celdaTiendaMovil.categoria)
-                                    }
-                                    Tapete {
-                                        id: miniaturaTapeteTiendaMovil
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        visible: celdaTiendaMovil.categoria === "tapete"
-                                                 || celdaTiendaMovil.categoria === "tapete_borde"
-                                        width: visible ? 36 * Tema.escala : 0
-                                        height: width * 0.5
-                                        miniatura: true
-                                        // Un borde se enseña sobre una base neutra (rombos) para
-                                        // que se note lo que añade, no lo que ya tenías de base.
-                                        preset: celdaTiendaMovil.categoria === "tapete_borde"
-                                                ? "tapete_rombos" : celdaTiendaMovil.codigo
-                                        bordePreset: celdaTiendaMovil.categoria === "tapete_borde"
-                                                     ? celdaTiendaMovil.codigo : ""
-                                    }
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: parent.width - miniaturaTiendaMovil.width - miniaturaTapeteTiendaMovil.width
-                                               - ((miniaturaTiendaMovil.visible || miniaturaTapeteTiendaMovil.visible) ? parent.spacing : 0)
-                                               - (sufijoPrecioTiendaMovil.visible ? sufijoPrecioTiendaMovil.width + parent.spacing : 0)
-                                        elide: Text.ElideRight
-                                        text: celdaTiendaMovil.nombre + (celdaTiendaMovil.equipado === 1 ? Idioma.t("sufijo_equipado") : "")
-                                        color: Tema.colorTexto
-                                        font.bold: true
-                                        font.pixelSize: 12 * Tema.escala
-                                    }
-                                    Row {
-                                        id: sufijoPrecioTiendaMovil
-                                        visible: celdaTiendaMovil.esDeLogro === 0
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 3 * Tema.escala
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: "· " + celdaTiendaMovil.precioTreboles
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 10.5 * Tema.escala
-                                        }
-                                        IconoTrebol {
-                                            width: 8 * Tema.escala
-                                            height: width
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            colorTrebol: Tema.colorTextoTenue
-                                        }
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: Idioma.tf("etiqueta_nivel", [celdaTiendaMovil.nivelMinimo])
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 10.5 * Tema.escala
-                                        }
-                                    }
-                                }
-                                // Con cuál -- pedido explícito 2026-09-02:
-                                // "ya no solo pondrá que se consigue con
-                                // un logro, sino con cual".
-                                Text {
-                                    visible: celdaTiendaMovil.esDeLogro === 1
-                                    width: parent.width
-                                    elide: Text.ElideRight
-                                    text: celdaTiendaMovil.logroNombre !== ""
-                                          ? Idioma.tf("etiqueta_logro", [celdaTiendaMovil.logroNombre])
-                                          : Idioma.t("texto_se_consigue_con_logro")
-                                    color: Tema.colorTextoMuyTenue
-                                    font.pixelSize: 10.5 * Tema.escala
-                                }
-                                // Código real del objeto, solo admin -- mismo
-                                // criterio que escritorio.
-                                Text {
-                                    visible: ventana.statsEsAdmin === true
-                                    width: parent.width
-                                    elide: Text.ElideRight
-                                    text: celdaTiendaMovil.codigo
-                                    color: Tema.colorTextoMuyTenue
-                                    font.family: "monospace"
-                                    font.pixelSize: 9 * Tema.escala
-                                }
-
-                                Row {
-                                    visible: celdaTiendaMovil.codigo === "_baraja"
-                                    spacing: 6 * Tema.escala
-                                    BotonContorno {
-                                        text: "+"
-                                        onClicked: popupSeleccionCartaMovil.open()
-                                    }
-                                    BotonContorno {
-                                        readonly property var info: ventana.infoCartaSeleccionada()
-                                        visible: ventana.cartaSeleccionada !== "" && info !== null && info.poseido === 0
-                                        text: Idioma.t("boton_comprar")
-                                        onClicked: redcliente.comprarObjeto(ventana.servidorHost, ventana.servidorPuerto,
-                                                                            ventana.tokenSesion, ventana.cartaSeleccionada)
-                                    }
-                                    BotonContorno {
-                                        readonly property var info: ventana.infoCartaSeleccionada()
-                                        readonly property bool enIzq: redcliente.loadoutMarco.decoracionLateral1 === ventana.cartaSeleccionada
-                                        readonly property bool enDer: redcliente.loadoutMarco.decoracionLateral2 === ventana.cartaSeleccionada
-                                        visible: ventana.cartaSeleccionada !== "" && info !== null && info.poseido === 1
-                                        text: (enIzq || enDer) ? Idioma.t("boton_modificar") : Idioma.t("boton_equipar")
-                                        onClicked: popupAcabado.abrirLateral(ventana.cartaSeleccionada, info ? info.nombre : "",
-                                                                             ventana.marcoPropio, enIzq, enDer)
-                                    }
-                                }
-                                // Ancho completo de la tarjeta -- pedido
-                                // explícito 2026-09-02: "el boton de
-                                // comprar o quitar... se ve raro [en la
-                                // esquina]... quedaria mejor... extendido
-                                // a lo ancho de la tarjeta".
-                                BotonContorno {
-                                    visible: celdaTiendaMovil.codigo !== "_baraja" &&
-                                             celdaTiendaMovil.poseido === 0 && celdaTiendaMovil.esDeLogro === 0
-                                    width: parent.width
-                                    text: Idioma.t("boton_comprar")
-                                    onClicked: redcliente.comprarObjeto(ventana.servidorHost, ventana.servidorPuerto,
-                                                                        ventana.tokenSesion, celdaTiendaMovil.codigo)
-                                }
-                                // "Comprado" -- estado final, visiblemente
-                                // inactivo (2026-09-02, mismo pedido que en
-                                // escritorio: "quitar en la tienda sobra...
-                                // un boton que no funcione visiblemente
-                                // inactivo que ponga comprado" --
-                                // equipar/desequipar vive solo en
-                                // Personalizar). Sustituye tanto al viejo
-                                // botón Equipar/Quitar como al par izq./der.
-                                // de decoraciones laterales.
-                                BotonContorno {
-                                    visible: celdaTiendaMovil.codigo !== "_baraja" && celdaTiendaMovil.poseido === 1
-                                    width: parent.width
-                                    enabled: false
-                                    opacity: 0.6
-                                    // "Obtenido" para lo que vino de un logro (nunca
-                                    // se compró) -- mismo criterio que escritorio,
-                                    // pedido explícito 2026-09-17.
-                                    text: celdaTiendaMovil.esDeLogro === 1 ? Idioma.t("boton_obtenido")
-                                                                            : Idioma.t("boton_comprado")
-                                }
-                            }
-                        }
-                    }
-                }
-                }
-
-                // Avatar fijo a la derecha, con el loadout REAL (sin
-                // previsualización -- ver comentario de arriba). Sibling
-                // de columnaCatalogoTiendaMovil dentro del mismo Row, así
-                // que nunca se mueve aunque el catálogo scrollee.
-                Column {
-                    id: columnaPreviewTiendaMovil
-                    anchors.top: parent.top
-                    width: 180 * Tema.escala
-                    spacing: 12 * Tema.escala
-
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: Idioma.t("titulo_vista_previa")
-                        color: Tema.colorTextoMuyTenue
-                        font.pixelSize: 10 * Tema.escala
-                        font.letterSpacing: 1
-                    }
-                    // Toca cualquier tarjeta del catálogo para ver cómo
-                    // quedaría -- ventana.valorPreview() de siempre (tocar
-                    // una tarjeta = se ve al momento aquí; soltar = vuelve
-                    // a lo que ya llevas puesto de verdad). "_baraja" fuera
-                    // -- previsualiza la carta ELEGIDA, no la tarjeta
-                    // sintética en sí.
-                    Item {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 80 * Tema.escala * 2.1
-                        // En la pestaña Mesa hace falta más alto (tapete y carta,
-                        // uno debajo del otro, sin solaparse).
-                        height: (ventana.pestanaTiendaActual === 1 ? 150 : 130) * Tema.escala
-                        Avatar {
-                            visible: ventana.pestanaTiendaActual !== 1
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.bottom: parent.bottom
-                            letra: ventana.nombreJugador.length > 0 ? ventana.nombreJugador.charAt(0).toUpperCase() : "?"
-                            accountId: ventana.miAccountId
-                            tamano: 80 * Tema.escala
-                            marco: ventana.marcoPreview
-                            textura: ventana.valorPreview("textura", redcliente.loadoutMarco.textura)
-                            efecto: ventana.valorPreview("efecto", redcliente.loadoutMarco.efecto)
-                            decoracionLateral1: ventana.valorPreview("decoracion_lateral", redcliente.loadoutMarco.decoracionLateral1)
-                            decoracionLateral2: redcliente.loadoutMarco.decoracionLateral2 || ""
-                            decoracionSuperior: ventana.valorPreview("decoracion_superior", redcliente.loadoutMarco.decoracionSuperior)
-                            acabadoLateral1: ventana.acabadoPreview("decoracion_lateral", redcliente.loadoutMarco.decoracionLateral1, redcliente.loadoutMarco.acabadoLateral1)
-                            acabadoLateral2: redcliente.loadoutMarco.acabadoLateral2 || ""
-                            acabadoSuperior: ventana.acabadoPreview("decoracion_superior", redcliente.loadoutMarco.decoracionSuperior, redcliente.loadoutMarco.acabadoSuperior)
-                        }
-                        // Mesa: tapete con la carta encima; los dos se
-                        // previsualizan al tocar una tarjeta, como el resto.
-                        Item {
-                            visible: ventana.pestanaTiendaActual === 1
-                            anchors.fill: parent
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 8 * Tema.escala
-                                Tapete {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 140 * Tema.escala
-                                    height: 70 * Tema.escala
-                                    preset: ventana.valorPreview("tapete", redcliente.loadoutMarco.tapete || "")
-                                    bordePreset: ventana.valorPreview("tapete_borde", redcliente.loadoutMarco.tapeteBorde || "")
-                                }
-                                Carta {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 42 * Tema.escala
-                                    height: 56 * Tema.escala
-                                    reversoSkin: ventana.valorPreview("reverso_carta", redcliente.loadoutMarco.reversoCarta || "")
-                                }
-                            }
-                        }
-                    }
-                    // Sin marco todavía: la vista previa usa Hierro (ver marcoPreview) y aquí
-                    // se dice. Solo ocupa sitio si no tienes marco, y se enciende al
-                    // previsualizar, así la columna no salta al pasar por los accesorios.
-                    // El reverso pide el mismo gate (ver AccountManager::
-                    // comprarObjeto), así que sigue siendo relevante en Mesa.
-                    Text {
-                        visible: ventana.sinMarcoPropio
-                        opacity: ventana.previsualizandoConHierro ? 1 : 0
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
-                        text: Idioma.t("vista_previa_sin_marco")
-                        color: Tema.colorTextoTenue
-                        font.pixelSize: 10 * Tema.escala
-                    }
-                    CajaTitulo {
-                        visible: ventana.pestanaTiendaActual !== 1
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        readonly property var infoTituloVistaTiendaMovil: ventana.objetoTiendaPorCodigo(ventana.valorPreview("titulo", redcliente.loadoutMarco.titulo || ""))
-                        nombre: infoTituloVistaTiendaMovil ? infoTituloVistaTiendaMovil.nombre : ""
-                        colorTier: ventana.colorRareza(infoTituloVistaTiendaMovil ? infoTituloVistaTiendaMovil.rareza : "")
-                    }
-                }
-            }
-        }
-    }
     PopupTapete {
         id: popupTapete
         onElegido: (codigo, variante) =>
@@ -7779,10 +3597,6 @@ ApplicationWindow {
         id: popupColorFicha
         onElegido: (codigo, color) =>
             redcliente.equiparObjeto(servidorHost, servidorPuerto, tokenSesion, "efecto", codigo, color)
-    }
-
-    PopupTemas {
-        id: popupTemas
     }
 
     PopupSonidos {
@@ -7804,7 +3618,7 @@ ApplicationWindow {
         onQuitado: (slot) => redcliente.equiparObjeto(servidorHost, servidorPuerto, tokenSesion, slot, "")
     }
     PopupSeleccionCarta {
-        id: popupSeleccionCartaMovil
+        id: popupSeleccionCarta
         cartas: ventana.tiendaCrudo.filter(function(o) { return o.codigo.indexOf("carta_") === 0; })
         decoracionLateral1: redcliente.loadoutMarco.decoracionLateral1 || ""
         decoracionLateral2: redcliente.loadoutMarco.decoracionLateral2 || ""
@@ -7819,10 +3633,12 @@ ApplicationWindow {
         visible: ventana.pantalla === "CrearSala"
         anchors.fill: parent
         sesionOffline: ventana.sesionOffline
-        mensajeError: resolverMensajeServidor(ventana.mensajeErrorConexion)
-        onCancelar: ventana.pantalla = "Salas"
+        conBots: ventana.salaConBots
+        mensajeError: ventana.mensajeErrorConexion !== "" ? resolverMensajeServidor(ventana.mensajeErrorConexion) : ""
+        onCancelar: ventana.pantalla = "Portada"
+        onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
         onConfirmar: {
-            if (ventana.nombreJugador === "") { campoNombre.abrir(""); return; }
+            ventana.asegurarNombre();
             // Sin conexión, el mismo formulario arranca una partida LOCAL.
             if (ventana.sesionOffline) {
                 ventana.modoOfflineActivo = true;
@@ -7840,11 +3656,13 @@ ApplicationWindow {
                     formularioSala.preguntarExtension);
                 return;
             }
+            var solo = ventana.salaConBots;
+            ventana.arrancarAlCrear = solo;
             redcliente.crearSala(
                 ventana.servidorHost, ventana.servidorPuerto, ventana.nombreJugador,
                 formularioSala.nombreSala,
-                formularioSala.publica,
-                formularioSala.tamano,
+                solo ? false : formularioSala.publica,
+                solo ? formularioSala.numBots + 1 : formularioSala.tamano,
                 formularioSala.manos,
                 formularioSala.ciega,
                 formularioSala.saldo,
@@ -7853,8 +3671,8 @@ ApplicationWindow {
                 formularioSala.monteFijo,
                 formularioSala.dificultad,
                 formularioSala.recompra,
-                formularioSala.rellenar,
-                formularioSala.abierta,
+                solo ? true : formularioSala.rellenar,
+                solo ? false : formularioSala.abierta,
                 formularioSala.preguntarExtension,
                 formularioSala.temporizador,
                 formularioSala.botsIA
@@ -7862,194 +3680,58 @@ ApplicationWindow {
         }
     }
 
-    // ── Pantalla Lobby ───────────────────────────────────────────────────
-    // Sin BarraSuperior aquí a propósito (punto 6 del plan): Lobby usa el
-    // IconoAjustes flotante de abajo, no la franja completa.
-    Column {
+    // ── Pantalla Lobby (PantallaLobby.qml) ──────────────────────────────
+    PantallaLobby {
         visible: ventana.pantalla === "Lobby"
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.leftMargin: 28 * Tema.escala
-        spacing: 16 * Tema.escala
-
-        Column {
-            spacing: 3 * Tema.escala
-            Text {
-                text: ventana.hostActual !== "" ? Idioma.tf("titulo_sala_de", [ventana.hostActual]) : Idioma.t("titulo_sala_espera")
-                color: Tema.colorTexto
-                font.family: Tema.fuenteElegante
-                font.bold: true
-                font.pixelSize: 20 * Tema.escala
-            }
-            Text {
-                visible: redcliente.esEspectador
-                text: Idioma.t("etiqueta_observando")
-                color: Tema.colorAccent
-                font.pixelSize: 12 * Tema.escala
-                font.bold: true
-            }
-            Text {
-                // Ver el comentario gemelo en qml/Main.qml: oculto hasta el
-                // primer LOBBY_UPDATE real, o se vería "0 / 0 listos".
-                visible: ventana.esperadosActuales > 0
-                text: Idioma.tf("etiqueta_listos", [ventana.listosActuales, ventana.esperadosActuales])
-                color: Tema.colorTextoTenue
-                font.pixelSize: 12 * Tema.escala
-            }
-            Row {
-                visible: ventana.codigoSalaPropia !== ""
-                spacing: 8 * Tema.escala
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: Idioma.tf("etiqueta_codigo_invitar", [ventana.codigoSalaPropia])
-                    color: Tema.colorAccent
-                    font.bold: true
-                    font.pixelSize: 12 * Tema.escala
-                }
-                BotonContorno {
-                    id: botonCopiarCodigoMovil
-                    property bool copiado: false
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: copiado ? Idioma.t("texto_copiado") : Idioma.t("boton_copiar")
-                    onClicked: {
-                        // Mismo truco que escritorio (ver qml/Main.qml) --
-                        // sin API de portapapeles en QML puro, un TextEdit
-                        // oculto: seleccionar todo y copiar hace lo mismo
-                        // que el atajo de copiar en cualquier campo de texto.
-                        portapapelesCodigoSalaMovil.text = ventana.codigoSalaPropia;
-                        portapapelesCodigoSalaMovil.selectAll();
-                        portapapelesCodigoSalaMovil.copy();
-                        copiado = true;
-                        temporizadorCopiadoMovil.restart();
-                    }
-                    Timer {
-                        id: temporizadorCopiadoMovil
-                        interval: 1500
-                        onTriggered: botonCopiarCodigoMovil.copiado = false
-                    }
-                }
-                TextEdit {
-                    id: portapapelesCodigoSalaMovil
-                    visible: false
-                }
-            }
-            Text {
-                visible: ventana.nombresEsperadosLobby !== ""
-                text: Idioma.tf("etiqueta_nombres_esperados", [ventana.nombresEsperadosLobby])
-                color: Tema.colorTextoTenue
-                font.pixelSize: 12 * Tema.escala
-                wrapMode: Text.WordWrap
-                width: 220 * Tema.escala
-            }
-        }
-
-        Row {
-            spacing: 14 * Tema.escala
-            Repeater {
-                model: jugadoresConectados
-                delegate: Item {
-                    id: posicionadorMiniMovil
-                    required property string nombre
-                    width: asientoMiniMovil.width
-                    height: asientoMiniMovil.height
-                    AsientoMini {
-                        id: asientoMiniMovil
-                        nombre: posicionadorMiniMovil.nombre
-                    }
-                }
-            }
-        }
-
-        BotonRelleno {
-            visible: ventana.soyHost
-            text: Idioma.t("boton_empezar_ahora")
-            radioBorde: 999
-            onClicked: redcliente.empezarPartida()
-        }
-
-        // Con sesión iniciada únicamente -- un invitado no tiene amigos
-        // que invitar. Funciona igual en sala pública o privada.
-        BotonContorno {
-            visible: ventana.tokenSesion !== "" && ventana.salaIdPropia !== ""
-            text: Idioma.t("boton_invitar_amigos")
-            radioBorde: 999
-            onClicked: popupInvitarAmigos.abrir()
-        }
-
-        BotonContorno {
-            text: redcliente.esEspectador ? Idioma.t("boton_dejar_de_observar") : Idioma.t("boton_abandonar_sala")
-            radioBorde: 999
-            onClicked: {
-                // Mismo mecanismo que en el cliente de escritorio (ver
-                // qml/Main.qml): abandonar() ya manda LEAVE y evita el
-                // overlay de "reconectando" del lado C++, esto solo le
-                // faltaba un botón.
-                redcliente.abandonar();
-                ventana.pantalla = "Salas";
-            }
-        }
-
-        // Roster de quién está esperando a sentarse a mitad de partida
-        // (JOIN_GAME aceptado en una sala "abierta tras inicio", todavía
-        // sin asiento) -- antes esta gente era invisible del todo hasta
-        // que por fin les tocaba jugar.
-        Text {
-            visible: ventana.listaEsperando.length > 0
-            text: Idioma.tf("etiqueta_esperando_sentarse", [ventana.listaEsperando.join(", ")])
-            color: Tema.colorTextoTenue
-            font.pixelSize: 12 * Tema.escala
-            wrapMode: Text.WordWrap
-            width: 220 * Tema.escala
-        }
-        Text {
-            visible: ventana.mensajeEnEspera !== ""
-            text: ventana.resolverMensajeServidor(ventana.mensajeEnEspera)
-            color: Tema.colorAccent
-            font.pixelSize: 12 * Tema.escala
-            wrapMode: Text.WordWrap
-            width: 220 * Tema.escala
-        }
-    }
-
-    ChatBox {
-        visible: ventana.pantalla === "Lobby" && !redcliente.esEspectador
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.rightMargin: 28 * Tema.escala
-        activo: ventana.chatActive
-        modelo: mensajesChatSala
-        miNombre: ventana.nombreJugador
-        onEnviar: (texto) => redcliente.enviarChat(texto, "sala")
+        anchors.fill: parent
+        anfitrion: ventana.hostActual
+        soyAnfitrion: ventana.soyHost
+        observando: redcliente.esEspectador
+        yo: ventana.nombreJugador
+        marcoPropio: ventana.marcoPropio
+        miAccountId: ventana.miAccountId
+        loadoutPropio: ventana.hayCuenta ? redcliente.loadoutMarco : ({})
+        conectados: jugadoresConectados
+        listos: ventana.listosActuales
+        esperados: ventana.esperadosActuales
+        faltan: ventana.faltanPorLlegar
+        codigo: ventana.codigoSalaPropia
+        // Un invitado no tiene amigos que invitar.
+        puedeInvitar: ventana.tokenSesion !== "" && ventana.salaIdPropia !== ""
+        enCola: ventana.listaEsperando
+        aviso: ventana.mensajeEnEspera !== "" ? ventana.resolverMensajeServidor(ventana.mensajeEnEspera) : ""
+        mensajes: mensajesChatSala
+        chatActivo: ventana.chatActive
+        onEmpezar: redcliente.empezarPartida()
+        onInvitar: popupInvitarAmigos.abrir()
+        // abandonar() manda LEAVE y evita el aviso de "reconectando".
+        onSalir: { redcliente.abandonar(); ventana.irA("Salas"); }
+        onEnviarChat: (texto) => redcliente.enviarChat(texto, "sala")
+        onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
     }
 
     // ── Pantalla Partida ─────────────────────────────────────────────────
-    // Sin BarraSuperior ni PanelLateral todavía (punto 5/6 del plan): la
-    // mesa ocupa casi toda la pantalla, el chat/historial en bottom-sheet
-    // queda para la próxima ronda. Fila "ACTUAL/PROBABLE/MÁXIMA" reducida
-    // a solo el combo actual por espacio — recuperar las otras dos si el
-    // hueco lo permite una vez probado en un dispositivo real.
+    // La mesa ocupa la pantalla entera; encima, lo que puedes hacer
+    // (AccionesPartida) y el menú con el panel deslizante (ControlesPartida).
     Item {
+        id: pantallaPartida
         visible: ventana.pantalla === "Partida"
         anchors.fill: parent
 
-        // La mesa ocupa lo que deja el cajón (~72 % del ancho; antes 2/3): un óvalo tan
-        // panorámico como el ancho completo es lo que causaba el solape real entre asientos y
-        // cartas comunitarias (radio vertical demasiado pequeño). Al quitar del cajón la pestaña
-        // "Cartas" (tus cartas van ahora en tu asiento) se estrechó y la mesa ganó ancho, que
-        // necesita el showdown con las manos enseñadas junto a cada asiento.
         Mesa {
-            id: mesaJuegoMovil
-            anchors.left: parent.left
-            anchors.right: cajonPartidaMovil.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.margins: 8 * Tema.escala
+            id: mesaJuego
+            anchors.fill: parent
             jugadores: jugadoresPartida
             cartasMesa: ventana.cartasMesa
             bote: ventana.boteActual
             turnoNombre: ventana.turnoNombre
             miNombreJugador: ventana.nombreJugador
             fraccionTiempo: ventana.fraccionTiempoRestante
+            inicioTurnoMs: ventana.inicioTurnoMs
+            plazoTurnoMs: ventana.timeoutMsActual
+            tuTurno: ventana.tuTurno
+            miEstado: ventana.estadoPropio
+            miJugada: ventana.comboLocalizado(ventana.comboActual)
             retirados: ventana.retirados
             dealerNombre: ventana.dealerNombre
             sbNombre: ventana.sbNombre
@@ -8063,8 +3745,7 @@ ApplicationWindow {
             miCarta2: ventana.miCarta2
             cartasOcultas: ventana.cartasOcultas
             onAlternarCartasOcultas: ventana.cartasOcultas = !ventana.cartasOcultas
-            // Animaciones (reparto desde el dealer, comunitarias al vuelo, showdown en la mesa): solo
-            // con eventos nuevos y con el nivel "completas".
+            // Solo se animan eventos nuevos y con el nivel "completas".
             animar: ventana.animarMesa
             // Sonidos de la mesa (ver ventana.sonar).
             onRepartoIniciado: function(cartas, duracionMs) {
@@ -8098,641 +3779,178 @@ ApplicationWindow {
             }
         }
 
-        // Cajón de pestañas a la derecha — sustituye tanto la barra
-        // de acciones inferior como el IconoAjustes flotante que había
-        // aquí (el suyo ahora vive en la cabecera del propio cajón).
-        CajonPartida {
-            id: cajonPartidaMovil
-            soloLectura: redcliente.esEspectador
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.margins: 8 * Tema.escala
-            width: Math.max(210 * Tema.escala, parent.width * 0.27)
-            turnoNombre: ventana.turnoNombre
+        AccionesPartida {
+            id: accionesPartida
+            anchors.fill: parent
+            visible: !redcliente.esEspectador
+            u: mesaJuego.u
             tuTurno: ventana.tuTurno
-            fraccionTiempo: ventana.fraccionTiempoRestante
+            enMano: mesaJuego.misCartasVisibles === 2 && !mesaJuego.meRetire && ventana.turnoNombre !== ""
+            aPagar: ventana.aPagarParaIgualar
+            saldo: ventana.miSaldoActual
+            minSubida: ventana.minSubidaActual
+            maxSubida: ventana.maxSubidaActual
             bote: ventana.boteActual
-            rondaActual: ventana.rondaActual
-            manoActual: ventana.manoActual
-            objetivoManos: ventana.objetivoManos
-            comboActual: ventana.comboLocalizado(ventana.comboActual)
-            comboProbable: ventana.comboLocalizado(ventana.comboProbable)
-            comboMaxima: ventana.comboLocalizado(ventana.comboMaxima)
-            miSaldoActual: ventana.miSaldoActual
-            aPagarParaIgualar: ventana.aPagarParaIgualar
-            minSubidaActual: ventana.minSubidaActual
-            maxSubidaActual: ventana.maxSubidaActual
-            ciegaActual: ventana.ciegaActual
+            ciega: ventana.ciegaActual
+            apuestaCalle: mesaJuego.apuestaDeCalle(ventana.nombreJugador, ventana.miApuestaActual)
+            confirmarAllIn: ventana.confirmarAllIn
+            votoAbierto: ventana.votoAbierto
+            votoSegundos: ventana.votoRestanteSegundos
+            votoConPlazo: !ventana.modoOfflineActivo && ventana.votoPlazoSegundos > 0
+            soyHost: ventana.soyHost
+            // "Mostrar cartas": solo si te retiraste o ganaste sin showdown Y tu mano no está ya revelada.
+            puedeMostrarCartas: ventana.puedeMostrarMisCartas && !mesaJuego.muestras[ventana.nombreJugador]
             puedoRecomprar: ventana.puedoRecomprar
             recompraSolicitada: ventana.recompraSolicitada
-            conectado: !ventana.reconectandoAhora
-            nombreJugador: ventana.nombreJugador
-            confirmarAllIn: ventana.confirmarAllIn
-            modeloHistorial: historialMovil
-            modeloChat: mensajesChatPartida
-            votoAbierto: ventana.votoAbierto
-            votoRestanteSegundos: ventana.votoRestanteSegundos
-            enRed: !ventana.modoOfflineActivo && ventana.votoPlazoSegundos > 0
-            soyHost: ventana.soyHost
-            // 5 = MIN_MANOS_PARA_STATS en NetworkObserver.cpp (servidor) -- si cambia ahí, cambiar aquí también.
-            contariaComoPerdida: ventana.tokenSesion !== "" && ventana.manoActual >= 5
-            // "Mostrar cartas": solo si te retiraste o ganaste sin showdown Y tu mano no está ya revelada.
-            puedeMostrarCartas: ventana.puedeMostrarMisCartas && !mesaJuegoMovil.muestras[ventana.nombreJugador]
-            onMostrarCartasPedido: {
-                ventana.puedeMostrarMisCartas = false;
-                redcliente.mostrarCartas();
-            }
-            onVotoCerrado: ventana.votoAbierto = false
-            onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
-            onAbrirChuleta: chuletaMovil.open()
-            onDecisionEnviada: {
+            onAccion: (tipo, cantidad) => {
+                redcliente.enviarAccion(tipo, cantidad);
                 ventana.tuTurno = false;
                 ventana.turnoNombre = "";
             }
-            onRecompraPedida: ventana.recompraSolicitada = true
-            cartasOcultas: ventana.cartasOcultas
-            onAlternarCartasOcultas: ventana.cartasOcultas = !ventana.cartasOcultas
+            onRecomprar: {
+                redcliente.pedirRecompra();
+                ventana.recompraSolicitada = true;
+            }
+            // El grupo se cierra con el acuse del servidor (onVotoConfirmado), no antes.
+            onSeguir: redcliente.votar()
+            onAbandonar: {
+                // 5 = MIN_MANOS_PARA_STATS en NetworkObserver.cpp (servidor) -- si cambia ahí, cambiar aquí también.
+                if (ventana.tokenSesion !== "" && ventana.manoActual >= 5) confirmarAbandono.open();
+                else ventana.abandonarPartida();
+            }
+            onGuardar: {
+                redcliente.guardarYSalir();
+                ventana.votoAbierto = false;
+            }
+            onMostrarCartas: {
+                ventana.puedeMostrarMisCartas = false;
+                redcliente.mostrarCartas();
+            }
         }
-
-        // (El showdown ya no es un overlay: se hace sobre la propia mesa, ver Mesa.qml. Las decisiones de
-        // fin de mano -- seguir / abandonar / guardar y "Mostrar cartas" -- viven en el cajón, pestaña Turno.)
-
-        // ── Voto de extensión de partida ────────────────────────────────
-        Rectangle {
-            visible: ventana.votoExtensionAbierto
-            anchors.centerIn: parent
-            width: columnaVotoExtMovil.width + 32 * Tema.escala
-            height: columnaVotoExtMovil.height + 24 * Tema.escala
-            radius: 12 * Tema.escala
-            color: Tema.colorPanel
-            border.width: 1
-            border.color: Tema.colorAccent
-
-            Column {
-                id: columnaVotoExtMovil
-                anchors.centerIn: parent
-                spacing: 10 * Tema.escala
-                width: Math.min(280 * Tema.escala, ventana.width - 80 * Tema.escala)
-                Text {
-                    width: parent.width
-                    text: ventana.resolverMensajeServidor(ventana.votoExtensionMensaje)
-                    color: Tema.colorAccent
-                    font.bold: true
-                    font.pixelSize: 13 * Tema.escala
-                    wrapMode: Text.WordWrap
-                }
-                Row {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 8 * Tema.escala
-                    BotonRelleno {
-                        text: Idioma.t("boton_si_extender")
-                        onClicked: {
-                            redcliente.votarExtension(true);
-                            ventana.votoExtensionAbierto = false;
-                        }
-                    }
-                    BotonContorno {
-                        text: Idioma.t("boton_no_terminar")
-                        colorBorde: Tema.colorPeligro
-                        onClicked: {
-                            redcliente.votarExtension(false);
-                            ventana.votoExtensionAbierto = false;
-                        }
-                    }
-                }
+        PopupConfirmarAbandono {
+            id: confirmarAbandono
+            onConfirmado: ventana.abandonarPartida()
+        }
+        ControlesPartida {
+            id: controlesPartida
+            anchors.fill: parent
+            u: mesaJuego.u
+            manoActual: ventana.manoActual
+            objetivoManos: ventana.objetivoManos
+            ciega: ventana.ciegaActual
+            conectado: !ventana.reconectandoAhora
+            espectador: redcliente.esEspectador
+            cartasOcultas: ventana.cartasOcultas
+            panel.modeloHistorial: historial
+            panel.modeloChat: mensajesChatPartida
+            panel.miNombre: ventana.nombreJugador
+            panel.soloLectura: redcliente.esEspectador
+            panel.comboActual: ventana.comboLocalizado(ventana.comboActual)
+            panel.comboProbable: ventana.comboLocalizado(ventana.comboProbable)
+            panel.comboMaxima: ventana.comboLocalizado(ventana.comboMaxima)
+            panel.cartasOcultas: ventana.cartasOcultas
+            panel.aPagar: ventana.aPagarParaIgualar
+            panel.bote: ventana.boteActual
+            panel.tuTurno: ventana.tuTurno
+            onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
+            onAbrirChuleta: chuleta.open()
+            onAlternarCartasOcultas: ventana.cartasOcultas = !ventana.cartasOcultas
+            onDejarDeObservar: {
+                redcliente.abandonar();
+                ventana.pantalla = "Salas";
             }
         }
 
-        // FASE 2: unanimidad conseguida -- el host elige cuántas manos
-        // más, el resto solo ve el mensaje de espera (mismo bloque,
-        // "soyYoQuienElige" decide qué contenido mostrar).
-        Rectangle {
-            visible: ventana.esperandoManosExtra
-            anchors.centerIn: parent
-            width: columnaManosExtraMovil.width + 32 * Tema.escala
-            height: columnaManosExtraMovil.height + 24 * Tema.escala
-            radius: 12 * Tema.escala
-            color: Tema.colorPanel
-            border.width: 1
-            border.color: Tema.colorAccent
-
-            Column {
-                id: columnaManosExtraMovil
-                anchors.centerIn: parent
-                spacing: 10 * Tema.escala
-                width: Math.min(280 * Tema.escala, ventana.width - 80 * Tema.escala)
-                Text {
-                    width: parent.width
-                    text: ventana.resolverMensajeServidor(ventana.manosExtraMensaje)
-                    color: Tema.colorAccent
-                    font.bold: true
-                    font.pixelSize: 13 * Tema.escala
-                    wrapMode: Text.WordWrap
-                }
-                Row {
-                    visible: ventana.soyYoQuienElige
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 10 * Tema.escala
-                    SelectorNumerico {
-                        id: selectorManosExtraMovil
-                        anchors.verticalCenter: parent.verticalCenter
-                        valor: 10
-                        minimo: 1
-                        maximo: 500
-                    }
-                    BotonRelleno {
-                        text: Idioma.t("boton_confirmar")
-                        onClicked: {
-                            redcliente.elegirManosExtra(selectorManosExtraMovil.valor);
-                            ventana.esperandoManosExtra = false;
-                            ventana.soyYoQuienElige = false;
-                        }
-                    }
-                }
+        PanelExtension {
+            anchors.centerIn: mesaJuego
+            votando: ventana.votoExtensionAbierto
+            eligiendo: ventana.esperandoManosExtra
+            eligesTu: ventana.soyYoQuienElige
+            mensajeVoto: ventana.resolverMensajeServidor(ventana.votoExtensionMensaje)
+            mensajeManos: ventana.resolverMensajeServidor(ventana.manosExtraMensaje)
+            onVotado: (si) => { redcliente.votarExtension(si); ventana.votoExtensionAbierto = false; }
+            onManosElegidas: (cuantas) => {
+                redcliente.elegirManosExtra(cuantas);
+                ventana.esperandoManosExtra = false;
+                ventana.soyYoQuienElige = false;
             }
         }
     }
 
-    // ── Pantalla Fin ─────────────────────────────────────────────────────
-    Item {
+    // ── Pantalla Fin (PantallaFin.qml) ───────────────────────────────────
+    PantallaFin {
         visible: ventana.pantalla === "Fin"
         anchors.fill: parent
-
-        Rectangle {
-            anchors.centerIn: parent
-            width: contenidoFinMovil.width + 48 * Tema.escala
-            // Con las estadísticas nuevas (elimina uno por jugador, hasta 9)
-            // el contenido puede pasarse del alto disponible en landscape
-            // móvil -- se limita al alto de la ventana y se deja scrollear
-            // en vez de desbordar sin forma de verlo (mismo patrón que el
-            // showdown/CrearSala).
-            height: Math.min(contenidoFinMovil.height + 36 * Tema.escala, ventana.height - 40 * Tema.escala)
-            border.width: 1
-            border.color: Tema.colorAccent
-            radius: 14 * Tema.escala
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.4) }
-                GradientStop { position: 1.0; color: Tema.colorPanel }
-            }
-            // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-            layer.enabled: true
-            layer.effect: ShaderEffect {
-                property variant source
-                property real amplitud: 30.0
-                fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-            }
-
-            Flickable {
-                anchors.fill: parent
-                anchors.margins: 18 * Tema.escala
-                contentWidth: contenidoFinMovil.width
-                contentHeight: contenidoFinMovil.height
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-
-            Column {
-                id: contenidoFinMovil
-                width: Math.min(280 * Tema.escala, ventana.width - 80 * Tema.escala)
-                spacing: 12 * Tema.escala
-
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: ventana.partidaGuardada ? Idioma.t("titulo_partida_guardada") : Idioma.t("titulo_partida_finalizada")
-                    color: Tema.colorAccent
-                    font.letterSpacing: 2
-                    font.pixelSize: 11 * Tema.escala
-                    font.bold: true
-                }
-                Text {
-                    visible: !ventana.partidaGuardada
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: Idioma.t("etiqueta_ganador")
-                    color: Tema.colorTextoTenue
-                    font.pixelSize: 11 * Tema.escala
-                }
-                Text {
-                    visible: !ventana.partidaGuardada
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: ventana.ganadorFinal
-                    color: Tema.colorTexto
-                    font.family: Tema.fuenteElegante
-                    font.pixelSize: 22 * Tema.escala
-                    font.bold: true
-                }
-                Text {
-                    visible: !ventana.partidaGuardada
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: Idioma.tf("etiqueta_fichas", [ventana.saldoFinal])
-                    color: Tema.colorAccent
-                    font.pixelSize: 14 * Tema.escala
-                }
-                Text {
-                    visible: !ventana.partidaGuardada
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    horizontalAlignment: Text.AlignHCenter
-                    width: parent.width
-                    wrapMode: Text.WordWrap
-                    text: ventana.finPorLimite ? Idioma.t("texto_fin_por_limite") : Idioma.t("texto_fin_por_eliminacion")
-                    color: Tema.colorTextoTenue
-                    font.pixelSize: 12 * Tema.escala
-                }
-
-                // ── Estadísticas de la partida ────────────────────
-                Rectangle {
-                    visible: !ventana.partidaGuardada
-                    width: parent.width
-                    height: 1
-                    color: Tema.colorBorde
-                }
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    visible: !ventana.partidaGuardada
-                    text: Idioma.tf("etiqueta_manos_disputadas", [ventana.manosDisputadasFinal])
-                    color: Tema.colorTextoTenue
-                    font.pixelSize: 11 * Tema.escala
-                }
-                Column {
-                    visible: !ventana.partidaGuardada && ventana.mejorManoFinal !== ""
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 1 * Tema.escala
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: Idioma.t("titulo_mejor_mano_partida")
-                        color: Tema.colorTextoMuyTenue
-                        font.pixelSize: 8 * Tema.escala
-                        font.letterSpacing: 1
-                    }
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: ventana.comboLocalizado(ventana.mejorManoFinal) + " — " + ventana.mejorManoJugadorFinal
-                        color: Tema.colorAccent
-                        font.bold: true
-                        font.family: Tema.fuenteElegante
-                        font.pixelSize: 13 * Tema.escala
-                    }
-                }
-                Column {
-                    visible: !ventana.partidaGuardada && ventana.eliminacionesFinal.length > 0
-                    width: parent.width
-                    spacing: 3 * Tema.escala
-                    Repeater {
-                        model: ventana.eliminacionesFinal
-                        delegate: Row {
-                            required property var modelData
-                            width: parent.width
-                            Text {
-                                width: parent.width - textoManoEliminacionMovil.width
-                                text: modelData.nombre
-                                color: modelData.nombre === ventana.ganadorFinal ? Tema.colorAccent : Tema.colorTexto
-                                font.bold: modelData.nombre === ventana.ganadorFinal
-                                font.pixelSize: 10 * Tema.escala
-                                elide: Text.ElideRight
-                            }
-                            Text {
-                                id: textoManoEliminacionMovil
-                                text: modelData.mano === "X" ? Idioma.t("texto_sigue_en_juego") : Idioma.tf("etiqueta_mano_numero", [modelData.mano])
-                                color: Tema.colorTextoTenue
-                                font.pixelSize: 10 * Tema.escala
-                            }
-                        }
-                    }
-                }
-
-                Text {
-                    visible: ventana.partidaGuardada
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    horizontalAlignment: Text.AlignHCenter
-                    width: parent.width
-                    wrapMode: Text.WordWrap
-                    text: Idioma.t("texto_host_puede_continuar")
-                    color: Tema.colorTextoTenue
-                    font.pixelSize: 12 * Tema.escala
-                }
-                BotonRelleno {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: Idioma.t("boton_volver_a_salas")
-                    radioBorde: 999
-                    onClicked: {
-                        ventana.codigoSalaPropia = "";
-                        ventana.salaIdPropia = "";
-                        ventana.pantalla = "Salas";
-                        redcliente.refrescarSalas(ventana.servidorHost, ventana.servidorPuerto);
-                    }
-                }
-            }
-            }
+        guardada: ventana.partidaGuardada
+        ganador: ventana.ganadorFinal
+        datosGanador: ventana.pantalla === "Fin" ? ventana.cosmeticosDe(ventana.ganadorFinal) : ({})
+        fichas: ventana.saldoFinal
+        porLimite: ventana.finPorLimite
+        manos: ventana.manosDisputadasFinal
+        mejorMano: ventana.mejorManoFinal !== "" ? ventana.comboLocalizado(ventana.mejorManoFinal) : ""
+        mejorManoDe: ventana.mejorManoJugadorFinal
+        eliminaciones: ventana.eliminacionesFinal
+        yo: ventana.nombreJugador
+        onVolver: {
+            ventana.codigoSalaPropia = "";
+            ventana.salaIdPropia = "";
+            ventana.pantalla = "Portada";
         }
-    }
-
-    IconoAjustes {
-        // "Partida" ya no está aquí: su propio CajonPartida trae un
-        // IconoAjustes en la cabecera, no hace falta el flotante también.
-        visible: ventana.pantalla === "Lobby" || ventana.pantalla === "Fin"
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.margins: 16 * Tema.escala
         onAbrirAjustes: ventana.ajustesAbiertos = !ventana.ajustesAbiertos
     }
 
-    // ── Cajón de ajustes ─────────────────────────────────────────────────
+    // Al cambiar de pantalla, la nueva se destapa: un velo del color del fondo que se
+    // retira. Vale para todas sin que cada una tenga su transición.
     Rectangle {
+        id: velo
         anchors.fill: parent
-        visible: ventana.ajustesAbiertos
-        color: "black"
-        opacity: 0.35
-        MouseArea {
-            anchors.fill: parent
-            onClicked: ventana.ajustesAbiertos = false
-        }
-    }
-    Rectangle {
-        id: cajonAjustesMovil
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        anchors.right: parent.right
-        width: Math.min(320 * Tema.escala, ventana.width * 0.85)
-        visible: ventana.ajustesAbiertos
-        color: Tema.colorPanel
-
-        ScrollView {
-            id: scrollAjustesMovil
-            anchors.fill: parent
-            anchors.margins: 18 * Tema.escala
-            clip: true
-            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-
-            Column {
-                width: cajonAjustesMovil.width - 36 * Tema.escala
-                spacing: 20 * Tema.escala
-
-                // Título único otra vez -- "Cuenta" se mudó al riel
-                // (pestaña propia, 2026-09-01, Fase M1 del port de
-                // progresión a móvil), así que este cajón ya solo tiene
-                // "cómo se ve/comporta el cliente", sin selector para
-                // elegir entre dos secciones cuando ya solo queda una --
-                // mismo criterio que escritorio.
-                Text {
-                    text: Idioma.t("titulo_ajustes")
-                    color: Tema.colorTextoMuyTenue
-                    font.pixelSize: 10 * Tema.escala
-                    font.letterSpacing: 1
-                }
-
-                // ── Tema de color ────────────────────────────────────────
-                // Un botón abre una ventana flotante con los seis temas (la lista
-                // fija ocupaba demasiado sitio).
-                Column {
-                    width: parent.width
-                    spacing: 8 * Tema.escala
-                    visible: ventana.pestanaAjustesActual === 0
-                    Text {
-                        text: Idioma.t("titulo_tema_color")
-                        color: Tema.colorTextoMuyTenue
-                        font.pixelSize: 10 * Tema.escala
-                        font.letterSpacing: 1
-                    }
-                    BotonRelleno {
-                        width: parent.width
-                        text: Idioma.t(["tema_verde_clasico", "tema_azul_medianoche", "tema_burdeos", "tema_grafito", "tema_porcelana_dorada", "tema_taberna_real"][Tema.temaActual])
-                        onClicked: popupTemas.abrir()
-                    }
-                }
-
-                // ── Mesa actual (solo lectura, solo en Partida) ───────────
-                Column {
-                    width: parent.width
-                    visible: ventana.pestanaAjustesActual === 0 && ventana.pantalla === "Partida"
-                    spacing: 8 * Tema.escala
-                    Text {
-                        text: Idioma.t("titulo_mesa_actual")
-                        color: Tema.colorTextoMuyTenue
-                        font.pixelSize: 10 * Tema.escala
-                        font.letterSpacing: 1
-                    }
-                    Repeater {
-                        model: [
-                            { etiqueta: Idioma.t("ajustes_ciega_actual"), valor: Math.round(ventana.ciegaActual / 2) + " / " + ventana.ciegaActual },
-                            { etiqueta: Idioma.t("ajustes_mano"), valor: ventana.manoActual + " / " + ventana.objetivoManos },
-                            { etiqueta: Idioma.t("ajustes_tipo_limite"),
-                              valor: [Idioma.t("limite_sin_limite"), Idioma.t("limite_limite_bote"), Idioma.t("limite_limite_fijo")][ventana.tipoLimiteActual] || "—" },
-                            { etiqueta: Idioma.t("ajustes_permite_recompra"), valor: ventana.permitirRecompraActual ? Idioma.t("texto_si") : Idioma.t("texto_no") },
-                            { etiqueta: Idioma.t("ajustes_rellena_bots"), valor: ventana.rellenarConBotsActual ? Idioma.t("texto_si") : Idioma.t("texto_no") },
-                            { etiqueta: Idioma.t("ajustes_pregunta_extender"), valor: ventana.preguntarExtensionActual ? Idioma.t("texto_si") : Idioma.t("texto_no") }
-                        ].concat(ventana.codigoSalaPropia !== ""
-                            ? [{ etiqueta: Idioma.t("ajustes_codigo_invitacion"), valor: ventana.codigoSalaPropia }]
-                            : [])
-                        delegate: Row {
-                            required property var modelData
-                            width: parent.width
-                            Text {
-                                width: parent.width - 80 * Tema.escala
-                                text: modelData.etiqueta
-                                color: Tema.colorTextoTenue
-                                font.pixelSize: 11 * Tema.escala
-                            }
-                            Text {
-                                text: modelData.valor
-                                color: Tema.colorTexto
-                                font.pixelSize: 11 * Tema.escala
-                                font.bold: true
-                                horizontalAlignment: Text.AlignRight
-                            }
-                        }
-                    }
-                }
-
-                // ── Cliente ────────────────────────────────────────────────
-                Column {
-                    width: parent.width
-                    spacing: 12 * Tema.escala
-                    visible: ventana.pestanaAjustesActual === 0
-                    Text {
-                        text: Idioma.t("titulo_cliente")
-                        color: Tema.colorTextoMuyTenue
-                        font.pixelSize: 10 * Tema.escala
-                        font.letterSpacing: 1
-                    }
-                    // Idioma (ver docs/plan-idiomas.md) -- mismo hueco que
-                    // dejó libre el interruptor de sonido, oculto justo
-                    // debajo. Ver el comentario gemelo en qml/Main.qml.
-                    Text {
-                        text: Idioma.t("titulo_idioma")
-                        color: Tema.colorTextoTenue
-                        font.pixelSize: 12 * Tema.escala
-                    }
-                    SelectorSegmentado {
-                        width: parent.width
-                        opciones: [Idioma.nombreIdioma.es, Idioma.nombreIdioma.en, Idioma.nombreIdioma.de]
-                        seleccionado: Idioma.idiomasDisponibles.indexOf(Idioma.actual)
-                        onElegido: (indice) => Idioma.actual = Idioma.idiomasDisponibles[indice]
-                    }
-                    // ── Sonidos de la mesa: interruptor general (apagado por defecto) + un botón
-                    // que abre PopupSonidos con el volumen, el diagnóstico y, por grupo, qué
-                    // escuchar y qué no -- antes esto se desplegaba entero aquí mismo y dejaba
-                    // el resto del panel muy apretado con el sonido activado (pedido explícito
-                    // del usuario, 2026-09-22) -- mismo criterio ya usado para los temas de
-                    // color (PopupTemas).
-                    Text {
-                        width: parent.width
-                        text: Idioma.t("ajustes_sonidos_titulo")
-                        color: Tema.colorAccent
-                        font.bold: true
-                        font.pixelSize: 11 * Tema.escala
-                        font.letterSpacing: 2
-                    }
-                    Row {
-                        width: parent.width
-                        Text {
-                            width: parent.width - 46 * Tema.escala
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: Idioma.t("ajustes_sonidos_activar")
-                            color: Tema.colorTextoTenue
-                            font.pixelSize: 13 * Tema.escala
-                            wrapMode: Text.WordWrap
-                        }
-                        Interruptor {
-                            anchors.verticalCenter: parent.verticalCenter
-                            activo: ventana.sonidoActivado
-                            onAlternado: ventana.sonidoActivado = !ventana.sonidoActivado
-                        }
-                    }
-                    BotonRelleno {
-                        visible: ventana.sonidoActivado
-                        width: parent.width
-                        text: Idioma.t("boton_ajustes_sonido")
-                        onClicked: popupSonidos.abrir()
-                    }
-                    // ── Animaciones de la mesa: completas (todo), reducidas (solo fichas y avisos) o
-                    // desactivadas. Con las desactivadas, el modo local tampoco espera entre fases.
-                    Text {
-                        width: parent.width
-                        text: Idioma.t("ajustes_animaciones_titulo")
-                        color: Tema.colorAccent
-                        font.bold: true
-                        font.pixelSize: 11 * Tema.escala
-                        font.letterSpacing: 2
-                    }
-                    SelectorSegmentado {
-                        width: parent.width
-                        opciones: [Idioma.t("animaciones_desactivadas"), Idioma.t("animaciones_reducidas"), Idioma.t("animaciones_completas")]
-                        seleccionado: ventana.nivelAnimaciones
-                        onElegido: (indice) => {
-                            ventana.nivelAnimaciones = indice;
-                            modoJuego.setPausasAnimacion(indice > 0);
-                        }
-                    }
-                    Row {
-                        width: parent.width
-                        Text {
-                            width: parent.width - 46 * Tema.escala
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: Idioma.t("texto_confirmar_allin")
-                            color: Tema.colorTextoTenue
-                            font.pixelSize: 13 * Tema.escala
-                            wrapMode: Text.WordWrap
-                        }
-                        Interruptor {
-                            anchors.verticalCenter: parent.verticalCenter
-                            activo: ventana.confirmarAllIn
-                            onAlternado: ventana.confirmarAllIn = !ventana.confirmarAllIn
-                        }
-                    }
-                    // Tapete de mesa: el del anfitrión o el tuyo. Sin ninguno
-                    // equipado no hay elección -- desactivado y en "anfitrión".
-                    Row {
-                        width: parent.width
-                        opacity: ventana.miTapete === "" ? 0.5 : 1
-                        Text {
-                            width: parent.width - 46 * Tema.escala
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: ventana.miTapete === "" ? Idioma.t("texto_tapete_sin_equipado")
-                                  : Idioma.t("texto_ver_mi_tapete")
-                            color: Tema.colorTextoTenue
-                            font.pixelSize: 13 * Tema.escala
-                            wrapMode: Text.WordWrap
-                        }
-                        Interruptor {
-                            anchors.verticalCenter: parent.verticalCenter
-                            enabled: ventana.miTapete !== ""
-                            activo: ventana.miTapete !== "" && ventana.verMiTapete
-                            onAlternado: ventana.verMiTapete = !ventana.verMiTapete
-                        }
-                    }
-                }
-
-                // ── Versión (pendiente 9 de CLAUDE.md, 2026-09-10) ──────────────────
-                // Descarga DIRECTA del fichero de esta plataforma en la última release
-                // pública -- ver VersionChecker::urlDescarga().
-                Column {
-                    width: parent.width
-                    spacing: 12 * Tema.escala
-                    visible: ventana.pestanaAjustesActual === 0
-                    Text {
-                        text: Idioma.t("titulo_version")
-                        color: Tema.colorTextoMuyTenue
-                        font.pixelSize: 10 * Tema.escala
-                        font.letterSpacing: 1
-                    }
-                    Text {
-                        width: parent.width
-                        wrapMode: Text.WordWrap
-                        text: Idioma.tf("etiqueta_version_instalada", [versionChecker.versionActual])
-                              + (versionChecker.hayVersionNueva ? Idioma.tf("etiqueta_version_nueva_disponible", [versionChecker.versionRemota]) : "")
-                        color: versionChecker.hayVersionNueva ? Tema.colorAccent : Tema.colorTextoTenue
-                        font.pixelSize: 13 * Tema.escala
-                    }
-                    BotonContorno {
-                        width: parent.width
-                        text: Idioma.t("boton_ver_version_github")
-                        onClicked: Qt.openUrlExternally(versionChecker.urlDescarga)
-                    }
-                }
-            }
-        }
+        color: Tema.colorFondo
+        opacity: 0
+        visible: opacity > 0
+        NumberAnimation { id: animVelo; target: velo; property: "opacity"; from: 0.85; to: 0; duration: 230; easing.type: Easing.OutCubic }
+        EsperaFotogramas { id: esperaVelo; onListo: animVelo.restart() }
+        Connections { target: ventana; function onPantallaChanged() { animVelo.stop(); velo.opacity = 0.85; esperaVelo.empezar(); } }
     }
 
-    // Hermano de las pantallas (no dentro de ninguna), para quedar
-    // siempre encima sin importar qué "pantalla" esté activa en ese
-    // momento — mismo mecanismo de reconexión de 60s que ncurses/escritorio.
-    Rectangle {
+    PanelAjustes {
+        anchors.fill: parent
+        conPantallaCompleta: ventana.navegador !== null && ventana.navegador.admiteCompleta
+        pantallaCompleta: ventana.navegador !== null && ventana.navegador.completa
+        onAlternarPantallaCompleta: ventana.navegador.alternarCompleta()
+        abierto: ventana.ajustesAbiertos
+        mesa: ventana.pantalla !== "Partida" ? [] : [
+            { etiqueta: Idioma.t("ajustes_ciega_actual"), valor: Math.round(ventana.ciegaActual / 2) + " / " + ventana.ciegaActual },
+            { etiqueta: Idioma.t("ajustes_mano"), valor: ventana.manoActual + " / " + ventana.objetivoManos },
+            { etiqueta: Idioma.t("ajustes_tipo_limite"),
+              valor: [Idioma.t("limite_sin_limite"), Idioma.t("limite_limite_bote"), Idioma.t("limite_limite_fijo")][ventana.tipoLimiteActual] || "—" },
+            { etiqueta: Idioma.t("ajustes_permite_recompra"), valor: Idioma.t(ventana.permitirRecompraActual ? "texto_si" : "texto_no") },
+            { etiqueta: Idioma.t("ajustes_rellena_bots"), valor: Idioma.t(ventana.rellenarConBotsActual ? "texto_si" : "texto_no") },
+            { etiqueta: Idioma.t("ajustes_pregunta_extender"), valor: Idioma.t(ventana.preguntarExtensionActual ? "texto_si" : "texto_no") }
+        ].concat(ventana.codigoSalaPropia !== "" ? [{ etiqueta: Idioma.t("ajustes_codigo_invitacion"), valor: ventana.codigoSalaPropia }] : [])
+        sonido: ventana.sonidoActivado
+        animaciones: ventana.nivelAnimaciones
+        confirmarAllIn: ventana.confirmarAllIn
+        tengoTapete: ventana.miTapete !== ""
+        verMiTapete: ventana.verMiTapete
+        version: versionChecker.versionActual
+        versionNueva: versionChecker.hayVersionNueva ? versionChecker.versionRemota : ""
+        onCerrar: ventana.ajustesAbiertos = false
+        onAlternarSonido: ventana.sonidoActivado = !ventana.sonidoActivado
+        onAbrirSonidos: popupSonidos.abrir()
+        // Sin animaciones, el modo local tampoco espera entre fases.
+        onElegirAnimaciones: (nivel) => { ventana.nivelAnimaciones = nivel; modoJuego.setPausasAnimacion(nivel > 0); }
+        onAlternarConfirmar: ventana.confirmarAllIn = !ventana.confirmarAllIn
+        onAlternarTapete: ventana.verMiTapete = !ventana.verMiTapete
+        // Descarga directa del fichero de esta plataforma (VersionChecker::urlDescarga()).
+        onDescargar: Qt.openUrlExternally(versionChecker.urlDescarga)
+    }
+
+    // z alto: gana a cualquier otro aviso (enfrentamiento, voto) que siguiera abierto.
+    VeloReconexion {
         anchors.fill: parent
         visible: ventana.reconectandoAhora
-        // z alto a propósito -- mismo criterio que el cliente de
-        // escritorio (ver Main.qml de qml/): garantiza que este aviso
-        // gane siempre encima de cualquier otro overlay (showdown, voto)
-        // que pudiera seguir "abierto" cuando la conexión se cae.
+        segundos: ventana.segundosReconexion
         z: 100
-        color: "#0A140F"
-        opacity: 0.92
-
-        // Se traga TODOS los toques: un Rectangle no bloquea el ratón por sí solo,
-        // y los botones de debajo (el voto, las acciones) seguían pulsables mientras
-        // se veía "conexión perdida" -- se pulsaban sin conexión y al volver la
-        // pantalla quedaba en un estado que no correspondía a la partida.
-        MouseArea {
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.AllButtons
-            onWheel: (wheel) => wheel.accepted = true
-        }
-        Column {
-            anchors.centerIn: parent
-            spacing: 10 * Tema.escala
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: Idioma.t("texto_conexion_perdida")
-                color: Tema.colorTextoSobreOscuro
-                font.pixelSize: 16 * Tema.escala
-                font.bold: true
-            }
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: Idioma.tf("etiqueta_segundos_restantes", [ventana.segundosReconexion])
-                color: Tema.colorTextoTenueSobreOscuro
-                font.pixelSize: 12 * Tema.escala
-            }
-        }
     }
 
     // ── Cerrar Social v1: perfil público, invitar a sala, banner ──────────
@@ -8741,7 +3959,7 @@ ApplicationWindow {
     // pantallas (Social, Ranking), y el banner puede llegar en cualquier
     // pantalla de menú.
     PopupSala {
-        id: popupSalaMovil
+        id: popupSala
         onUnirse: (id) => ventana.unirse(id, "")
         onObservar: (id) => ventana.observar(id)
     }
@@ -8779,19 +3997,12 @@ ApplicationWindow {
     }
 
     ChuletaFlotante {
-        id: chuletaMovil
+        id: chuleta
         parent: Overlay.overlay
     }
 
     CampoEmergente {
-        id: campoNombre
-        parent: Overlay.overlay
-        etiqueta: Idioma.t("etiqueta_tu_nombre")
-        onAceptado: (texto) => ventana.nombreJugador = texto
-    }
-
-    CampoEmergente {
-        id: campoRenombrarMovil
+        id: campoRenombrar
         parent: Overlay.overlay
         etiqueta: Idioma.t("etiqueta_nuevo_nombre")
         onAceptado: (texto) => redcliente.renombrarGuardada(

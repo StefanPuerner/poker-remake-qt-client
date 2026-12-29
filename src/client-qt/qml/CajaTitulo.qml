@@ -1,40 +1,30 @@
-// CajaTitulo.qml — placa con el nombre del título equipado. Diseñada
-// 2026-09-01 (pedido explícito: "tenemos que diseñar la caja de
-// titulo, deberias tener indicaciones acerca de ella") ANTES de la
-// pantalla "Personalizar avatar" (Marco/Texturas/Efectos/Decoraciones/
-// Títulos) que la va a necesitar -- primer uso real: pestaña Cuenta >
-// Perfil, debajo de la identidad del jugador.
+// CajaTitulo.qml — mismo rol y diseño que el de escritorio (ver
+// src/client-qt/qml/CajaTitulo.qml), del que este fichero es un PORT
+// mecánico 2026-09-01 (Fase M0 del port de progresión a móvil, ver
+// memoria qt_mobile_progression_port_plan) -- no existía aquí todavía.
+// Sin diferencias de contenido con el de escritorio (no depende de
+// ningún qrc ni de otro tipo del módulo) -- si tocas el diseño, revisa
+// también el de escritorio.
 //
-// Reutiliza DELIBERADAMENTE el mismo lenguaje visual que la etiqueta
-// de rareza de un logro (ver Main.qml, tarjeta de Logros: píldora de
-// borde fino, sin relleno sólido, texto del mismo color que el borde)
-// en vez de inventar un tratamiento nuevo -- un título ES la
-// recompensa de un logro (o, comprado, el pariente "sin rareza" de
-// esa misma familia), así que debe sentirse parte del mismo conjunto,
-// no una pieza suelta con su propio estilo. Mismos 3 colores de rareza
-// que Main.qml::colorRareza() -- pasados desde fuera en vez de
-// duplicar esa función aquí, un solo sitio con la tabla de colores.
+// Reutiliza DELIBERADAMENTE el mismo lenguaje visual que la etiqueta de
+// rareza de un logro (píldora de borde fino, sin relleno sólido, texto
+// del mismo color que el borde) en vez de inventar un tratamiento nuevo
+// -- un título ES la recompensa de un logro (o, comprado, el pariente
+// "sin rareza" de esa misma familia). Mismos 3 colores de rareza que
+// Main.qml::colorRareza() -- pasados desde fuera en vez de duplicar esa
+// función aquí, un solo sitio con la tabla de colores.
 //
-// SIEMPRE visible, aunque no haya título (2026-09-01, corregido el
-// mismo día -- primer diseño la ocultaba del todo con nombre==="",
-// 0x0, mismo criterio que las decoraciones del Avatar; pero un título
-// NUNCA se ve en el propio anillo como una decoración sí se vería --
-// sin ningún rastro en pantalla, la caja entera pasaba desapercibida.
-// Ahora, sin título, muestra un estado vacío discreto ("Sin título",
-// borde atenuado en vez de por rareza) -- la caja EXISTE siempre como
-// sitio reconocible, solo cambia lo que dice dentro. Confirmado por el
-// usuario como correcto para una primera versión.
+// SIEMPRE visible, aunque no haya título -- sin título, muestra un
+// estado vacío discreto ("Sin título", borde atenuado en vez de por
+// rareza) en vez de ocultarse del todo, para que la caja EXISTA siempre
+// como sitio reconocible.
 //
 // A PROPÓSITO sin ningún "tamano"/parámetro de escala propio -- solo
-// Tema.escala (el mismo global que usa toda la app), NUNCA proporcional
-// al tamano del Avatar de al lado (pedido explícito 2026-09-01: "es
-// importante que el titulo no escale igual para el avatar, cuando el
-// avatar es pequeño si reducimos proporcionalmente el titulo, no se
-// leera nada"). Así, el mismo texto legible vale tanto junto al avatar
-// grande de Tienda/Personalizar (120*escala) como, el día que se use,
-// junto a uno pequeño como el del asiento en mesa (56*escala) -- NO
-// añadir un binding que ate el tamaño de fuente de aquí al de un
-// Avatar concreto.
+// Tema.escala (el mismo global de toda la app), NUNCA proporcional al
+// tamano del Avatar de al lado: si el título escalara con un avatar
+// pequeño (p. ej. el del asiento en mesa), dejaría de leerse. NO añadir
+// un binding que ate el tamaño de fuente de aquí al de un Avatar
+// concreto.
 pragma ComponentBehavior: Bound
 import QtQuick
 
@@ -65,7 +55,7 @@ Item {
         color: caja.colorMostrado
         font.family: Tema.fuenteElegante
         font.italic: !caja.tieneTitulo
-        font.pixelSize: 11 * Tema.escala
+        font.pixelSize: 13 * Tema.escala
         font.letterSpacing: 0.4
     }
 }

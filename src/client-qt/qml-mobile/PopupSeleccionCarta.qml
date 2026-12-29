@@ -17,7 +17,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -33,13 +33,18 @@ Popup {
     // Main.qml::consumirAtras() no sabe que este popup está abierto y
     // se salta directo a navegar la pantalla de detrás (bug real
     // reportado 2026-09-02, "no funciona en las secciones nuevas").
-    onOpened: EstadoOverlays.popupActivo = popup
-    onClosed: if (EstadoOverlays.popupActivo === popup) EstadoOverlays.popupActivo = null
     // Tamaño de cada carta del selector -- más compacto que escritorio
     // (58/80) para caber varias por fila en un móvil en vertical, sin
     // bajar del suelo de accesibilidad táctil.
-    readonly property real anchoCelda: Math.max(Tema.tamanoMinTactil, 50 * Tema.escala)
-    readonly property real altoCelda: anchoCelda * 1.35
+    // Se reparten el ancho entero de la fila, sin hueco suelto a la derecha.
+    readonly property real anchoLista: width - 2 * padding - 12 * Tema.escala
+    readonly property real huecoCeldas: 6 * Tema.escala
+    readonly property int porFila: Math.max(1, Math.floor((anchoLista + huecoCeldas)
+                                   / (Math.max(Tema.tamanoMinTactil, 50 * Tema.escala) + huecoCeldas)))
+    readonly property real anchoCelda: Math.floor((anchoLista - (porFila - 1) * huecoCeldas) / porFila)
+    // Bajo el naipe, el precio (o que ya es tuya): encima de él no se leía.
+    readonly property real altoPie: 17 * Tema.escala
+    readonly property real altoCelda: anchoCelda * 1.24 + altoPie
 
     signal cartaElegida(string codigo)
 
@@ -80,38 +85,39 @@ Popup {
     readonly property real aspectoCarta: 0.756
     readonly property real escalaLienzoCarta: 320 / 218
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
-    contentItem: Column {
-        spacing: 12 * Tema.escala
+    contentItem: Item {
 
         Text {
+            id: tituloPopup
             text: Idioma.t("popup_carta_titulo")
             color: Tema.colorTexto
             font.family: Tema.fuenteElegante
-            font.pixelSize: 16 * Tema.escala
+            font.pixelSize: 22 * Tema.escala
+            font.bold: true
         }
         Text {
-            width: popup.width - 32 * Tema.escala
+            id: descripcionPopup
+            anchors.top: tituloPopup.bottom
+            anchors.topMargin: 6 * Tema.escala
+            width: parent.width
             wrapMode: Text.WordWrap
             text: Idioma.t("popup_carta_descripcion")
             color: Tema.colorTextoTenue
-            font.pixelSize: 11 * Tema.escala
+            font.pixelSize: 15 * Tema.escala
         }
 
         ScrollView {
-            width: popup.width - 32 * Tema.escala
-            height: popup.height - 96 * Tema.escala
+            anchors.top: descripcionPopup.bottom
+            anchors.topMargin: 10 * Tema.escala
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
             clip: true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
             Column {
-                width: popup.width - 48 * Tema.escala
+                width: popup.anchoLista
                 spacing: 10 * Tema.escala
 
                 Repeater {
@@ -125,12 +131,12 @@ Popup {
                         Text {
                             text: popup.suitsNombre[filaPalo.modelData]
                             color: Tema.colorTextoMuyTenue
-                            font.pixelSize: 10 * Tema.escala
+                            font.pixelSize: 12.5 * Tema.escala
                             font.letterSpacing: 1
                         }
                         Flow {
                             width: parent.width
-                            spacing: 6 * Tema.escala
+                            spacing: popup.huecoCeldas
 
                             Repeater {
                                 model: popup.rangos
@@ -139,7 +145,10 @@ Popup {
                                 // ComponentBehavior: Bound" un Repeater
                                 // anidado dos niveles no puede tipar
                                 // parent.parent.modelData.
-                                delegate: Rectangle {
+                                delegate: Superficie {
+                                    tipo: "panel"
+                                    colorHilo: elegida ? Tema.colorAccent : equipada ? "#FFFFFF" : Tema.colorBorde
+                                    fuerzaHilo: elegida ? 1 : 0.4
                                     id: celdaCarta
                                     required property string modelData
                                     property string codigoCarta: "carta_" + modelData + "_" + filaPalo.modelData
@@ -151,32 +160,27 @@ Popup {
 
                                     width: popup.anchoCelda
                                     height: popup.altoCelda
-                                    // Alto del naipe dentro de la celda --
-                                    // antes el naipe salía a ~0.47 del alto de
-                                    // la celda; el respaldo, a 0.66.
-                                    readonly property real altoCarta: popup.altoCelda * 0.74
+                                    readonly property real altoCarta: popup.altoCelda - popup.altoPie - 9 * Tema.escala
                                     readonly property real anchoCarta: altoCarta * popup.aspectoCarta
                                     scale: zonaClic.pressed ? 0.94 : 1.0
                                     Behavior on scale { NumberAnimation { duration: 90 } }
                                     radius: 6 * Tema.escala
-                                    border.width: (elegida || equipada) ? 1.2 : 1
-                                    border.color: elegida ? Tema.colorAccent
-                                                : (equipada ? Qt.rgba(1, 1, 1, 0.5) : Qt.rgba(0, 0, 0, 0.35))
-                                    color: Tema.colorPanel
 
                                     // El naipe manda: el respaldo se calcula a
                                     // partir de él con un margen fino, y la
                                     // Image se hace más grande que él para
                                     // compensar el margen transparente del PNG.
                                     Rectangle {
-                                        anchors.centerIn: parent
+                                        id: respaldo
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        y: 5 * Tema.escala
                                         width: celdaCarta.anchoCarta * 1.06
                                         height: celdaCarta.altoCarta * 1.05
                                         radius: width * 0.14
                                         color: popup.colorPaloCarta(celdaCarta.codigoCarta)
                                     }
                                     Image {
-                                        anchors.centerIn: parent
+                                        anchors.centerIn: respaldo
                                         width: celdaCarta.anchoCarta * popup.escalaLienzoCarta
                                         height: width
                                         opacity: celdaCarta.poseida ? 1.0 : 0.8
@@ -187,26 +191,41 @@ Popup {
                                         mipmap: true
                                         source: "qrc:/qt/qml/PokerQuickMobile/assets/iconos/" + celdaCarta.codigoCarta + ".png"
                                     }
-                                    Text {
+                                    Item {
                                         anchors.bottom: parent.bottom
-                                        anchors.bottomMargin: 2 * Tema.escala
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        visible: !celdaCarta.poseida
-                                        text: "30"
-                                        color: "#f4f1ea"
-                                        font.pixelSize: 8 * Tema.escala
-                                        style: Text.Outline
-                                        styleColor: "#000000"
-                                    }
-                                    Text {
-                                        anchors.top: parent.top
-                                        anchors.topMargin: 2 * Tema.escala
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        visible: celdaCarta.equipada
-                                        text: "✓"
-                                        color: Tema.colorAccent
-                                        font.bold: true
-                                        font.pixelSize: 10 * Tema.escala
+                                        anchors.bottomMargin: 1 * Tema.escala
+                                        width: parent.width
+                                        height: popup.altoPie
+                                        Row {
+                                            anchors.centerIn: parent
+                                            visible: !celdaCarta.poseida
+                                            spacing: 3 * Tema.escala
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "30"
+                                                color: Tema.colorOroTexto
+                                                font.family: Tema.fuenteElegante
+                                                font.pixelSize: 13 * Tema.escala
+                                            }
+                                            IconoTrebol {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: 10 * Tema.escala
+                                                height: width
+                                                colorTrebol: Tema.colorOroTexto
+                                            }
+                                        }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            visible: celdaCarta.poseida
+                                            width: parent.width - 4 * Tema.escala
+                                            horizontalAlignment: Text.AlignHCenter
+                                            fontSizeMode: Text.HorizontalFit
+                                            minimumPixelSize: 6
+                                            text: Idioma.t(celdaCarta.equipada ? "tienda_puesto" : "tienda_tuyo")
+                                            color: celdaCarta.equipada ? Tema.colorOroTexto : Tema.colorTextoTenue
+                                            font.family: Tema.fuenteElegante
+                                            font.pixelSize: 12 * Tema.escala
+                                        }
                                     }
 
                                     MouseArea {

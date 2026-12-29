@@ -73,6 +73,7 @@ class Partida {
   bool         hayManoPrevia_ = false;
   ReglasJuego  reglas_;
   int          raisesEnEstaMano_;        ///< Contador de raises en la mano actual (para range modeling en IA).
+  std::vector<JugadaMano> historialMano_;  ///< Acciones de la mano en curso (ver GameState).
   TipoAccion   ultimaAccionRonda_;       ///< Última acción (para detectar señales de debilidad).
   // Revelado del showdown: quién subió en la última ronda CON apuestas (o "" si se pasó) decide
   // quién enseña primero. runoutRevelado_: las manos ya se enseñaron antes de repartir las calles

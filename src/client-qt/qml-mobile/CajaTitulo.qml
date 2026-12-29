@@ -55,7 +55,7 @@ Item {
         color: caja.colorMostrado
         font.family: Tema.fuenteElegante
         font.italic: !caja.tieneTitulo
-        font.pixelSize: 11 * Tema.escala
+        font.pixelSize: 13 * Tema.escala
         font.letterSpacing: 0.4
     }
 }

@@ -62,6 +62,13 @@ enum class MsgType {
     RENOMBRAR_GUARDADA, ///< Renombra un archivo .pok existente.
     BORRAR_GUARDADA,    ///< Borra un archivo .pok existente.
     CARGAR_PARTIDA,     ///< Reanudar una partida guardada como sala nueva.
+    /// "ip" -- lo manda SOLO la pasarela web (scripts/pasarela_web.py) como
+    /// primer mensaje de la conexión, para decir qué IP tiene de verdad el
+    /// navegador: sin esto todos los jugadores web llegan como 127.0.0.1,
+    /// porque la pasarela vive en la misma máquina que el servidor. El
+    /// servidor solo lo acepta si la conexión viene de localhost (si no,
+    /// cualquiera podría falsear su IP) y el mensaje de verdad va DETRÁS.
+    ORIGEN_WEB,
 
     // Cliente → servidor -- cuentas de usuario (ver AccountManager.hpp).
     // Mismo patrón "efímero" que LISTAR_SALAS/LISTAR_GUARDADAS: conectar,
@@ -72,6 +79,10 @@ enum class MsgType {
     LOGOUT,           ///< Cierra sesión (revoca el token en servidor).
     CHANGE_USERNAME,  ///< Cambia el username de la cuenta autenticada por el token.
     CHANGE_PASSWORD,  ///< Cambia la contraseña de la cuenta autenticada por el token.
+    /// "username","codigo","password_nueva" -- sin sesión. Como un LOGIN: RECUPERACION_OK trae
+    /// el token y un código nuevo ("codigo"); si no, RECUPERACION_ERROR.
+    RECUPERAR_PASSWORD,
+    CREAR_CODIGO_RECUPERACION,  ///< "token","password" -- CODIGO_RECUPERACION_OK ("codigo") / _ERROR.
     CONSULTAR_RANKING,      ///< Pide el ranking global (sin payload, ni siquiera token -- es público).
     CONSULTAR_ESTADISTICAS, ///< Pide las estadísticas propias (token de la cuenta autenticada).
     /// "token","xp" -- entrega el XP acumulado jugando SIN CONEXIÓN. Es el
@@ -199,6 +210,20 @@ enum class MsgType {
     // (ADMIN_BORRAR_PRUEBA_OK/_ERROR, "mensaje").
     ADMIN_BORRAR_CUENTAS_PRUEBA, ///< "token".
 
+    // Temporadas (docs/plan-temporadas.md).
+    CONSULTAR_TEMPORADA,      ///< "token" opcional: sin sesión solo llega la temporada, sin tu parte.
+    /// Respuesta: "tema","iniciada","termina","ahora","min_partidas","min_rivales","jugadores";
+    /// tu parte en "partidas","victorias","elo","rivales","puesto","retos"; "sin_ver" (id de la
+    /// cerrada cuyo final no has visto, 0 = ninguna) y "cerradas", una fila por temporada:
+    /// "id\x1Ftema\x1Finiciada\x1Fcerrada\x1FtuPuesto\x1FtuElo\x1FtusPartidas\x1Fjugadores\x1Ftreboles
+    /// \x1Fnombre\x1Felo..." (tres parejas de podio como mucho).
+    TEMPORADA_ACTUAL,
+    MARCAR_TEMPORADA_VISTA,   ///< "token","id" -- sin contenido en la respuesta.
+    RECLAMAR_RETO_TEMPORADA,  ///< "token","codigo" (temporada_<tema>_<1-5>) -- GAME_EVENT RETO_TEMPORADA_RECLAMADO/_ERROR.
+    /// "token","accion": "cerrar" | "fin" (con "termina", en segundos). GAME_EVENT ADMIN_TEMPORADA_OK/_ERROR.
+    ADMIN_TEMPORADA,
+    ADMIN_CODIGO_RECUPERACION,  ///< "token","username_destino" -- ADMIN_CODIGO_OK ("username","codigo") / _ERROR.
+
     // Foto de perfil (2026-10-02, ver docs/plan-actualizaciones-2026-09-30.md
     // § "Foto propia"). Base gratuita, sin tienda. "imagen_base64" ya llega
     // recortada a cuadrado/redimensionada/en JPEG desde el cliente -- el
@@ -325,5 +350,24 @@ std::string sanitizarNombre(const std::string& crudo);
  * de ficheros.
  */
 std::string sanitizarNombreArchivo(const std::string& crudo);
+
+/**
+ * @brief Limpia una IP recibida por red (mensaje ORIGEN_WEB): solo dígitos,
+ * letras hexadecimales, '.', ':' y '%' (zona de IPv6), máx. 45 chars.
+ *
+ * No valida que la dirección exista: solo impide que un texto arbitrario
+ * acabe en el log del servidor (saltos de línea incluidos, que ensuciarían
+ * el registro y se podrían confundir con entradas reales).
+ */
+std::string sanitizarIp(const std::string& crudo);
+
+/**
+ * @brief ¿El otro extremo de @p fd está en esta misma máquina?
+ *
+ * Es la condición que hace fiable a ORIGEN_WEB: la pasarela web corre junto
+ * al servidor, así que su conexión llega por loopback. Un cliente de fuera no
+ * puede fingirlo. Devuelve false si getpeername() falla.
+ */
+bool esConexionLocal(int fd);
 
 }  // namespace net

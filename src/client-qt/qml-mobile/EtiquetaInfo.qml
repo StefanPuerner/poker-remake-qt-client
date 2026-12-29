@@ -20,7 +20,7 @@ Column {
             wrapMode: Text.WordWrap
             text: raiz.etiqueta
             color: Tema.colorTextoTenue
-            font.pixelSize: 13 * Tema.escala
+            font.pixelSize: 15 * Tema.escala
         }
         Rectangle {
             visible: raiz.detalle !== ""
@@ -35,7 +35,7 @@ Column {
                 anchors.centerIn: parent
                 text: "i"
                 font.bold: true
-                font.pixelSize: 11 * Tema.escala
+                font.pixelSize: 13 * Tema.escala
                 font.family: Tema.fuenteElegante
                 color: Tema.colorAccent
             }
@@ -48,7 +48,7 @@ Column {
         }
     }
 
-    Popup {
+    PopupRoyal {
         id: popupInfo
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -57,12 +57,6 @@ Column {
         width: Math.min(320 * Tema.escala, (parent ? parent.width : 320) - 40 * Tema.escala)
         padding: 18 * Tema.escala
 
-        background: Rectangle {
-            color: Tema.colorPanel
-            radius: 12 * Tema.escala
-            border.width: 1
-            border.color: Tema.colorAccent
-        }
 
         contentItem: Column {
             width: popupInfo.availableWidth

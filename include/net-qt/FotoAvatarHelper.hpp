@@ -12,16 +12,57 @@
 
 #include <QBuffer>
 #include <QByteArray>
+#include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QImageReader>
 #include <QObject>
+#include <QStandardPaths>
 #include <QString>
 #include <QUrl>
+
+#include "GaleriaAndroid.hpp"
 
 class FotoAvatarHelper : public QObject {
   Q_OBJECT
  public:
   using QObject::QObject;
+
+  /// Copia reducida (lado mayor de 2560) y derecha de la foto elegida, para ajustarla y
+  /// recortarla sobre ella. La de un móvil trae 12-50 megapíxeles, que en pantalla son
+  /// cientos de MB, y viene tumbada con una marca de giro que Image no mira.
+  /// @return "" si no se puede leer.
+  Q_INVOKABLE QUrl preparar(const QUrl& origen) {
+    QFile archivo(origen.isLocalFile() ? origen.toLocalFile() : origen.toString());
+    if (!archivo.open(QIODevice::ReadOnly)) return {};
+    QImageReader::setAllocationLimit(512);
+    QImageReader lector(&archivo);
+    lector.setDecideFormatFromContent(true);
+    lector.setAutoTransform(true);
+    constexpr int kLado = 2560;
+    const QSize tam = lector.size();
+    if (tam.width() > kLado || tam.height() > kLado)
+      lector.setScaledSize(tam.scaled(kLado, kLado, Qt::KeepAspectRatio));
+    const QImage foto = lector.read();
+    if (foto.isNull()) return {};
+    // Nombre nuevo cada vez: Image guarda en caché por dirección.
+    if (!copia_.isEmpty()) QFile::remove(copia_);
+    copia_ = QDir::tempPath() + QStringLiteral("/poker_foto_%1.jpg").arg(++numero_);
+    if (!foto.convertToFormat(QImage::Format_RGB32).save(copia_, "JPG", 93)) return {};
+    return QUrl::fromLocalFile(copia_);
+  }
+
+  /// Deja @p imagen como PNG en la carpeta de imágenes del sistema (en Android, en la
+  /// galería). En la web lo hace PaginaWeb::guardarImagen(), que la descarga.
+  Q_INVOKABLE bool guardarImagen(const QImage& imagen, const QString& nombre) const {
+#ifdef Q_OS_ANDROID
+    return GaleriaAndroid::guardar(imagen, nombre);
+#else
+    const QString carpeta = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    if (imagen.isNull() || carpeta.isEmpty() || !QDir().mkpath(carpeta)) return false;
+    return imagen.save(carpeta + QLatin1Char('/') + nombre + QStringLiteral(".png"), "PNG");
+#endif
+  }
 
   /// Recorta el rectángulo (cropX, cropY, cropW, cropH) de la imagen @p origen
   /// (píxeles de la imagen ORIGINAL, lo que entrega FileDialog.selectedFile),
@@ -57,4 +98,8 @@ class FotoAvatarHelper : public QObject {
     if (!cuadrada.save(&buffer, "JPG", std::clamp(calidad, 1, 100))) return QString();
     return QString::fromLatin1(jpeg.toBase64());
   }
+
+ private:
+  QString copia_;
+  int numero_ = 0;
 };

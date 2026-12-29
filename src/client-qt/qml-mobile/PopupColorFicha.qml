@@ -7,7 +7,7 @@ import QtQuick
 import QtQuick.Controls
 import PokerQuickMobile
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -39,12 +39,6 @@ Popup {
         popup.open();
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
         width: popup.availableWidth
@@ -57,8 +51,8 @@ Popup {
             text: popup.nombre
             color: Tema.colorTexto
             font.family: Tema.fuenteElegante
+            font.pixelSize: 22 * Tema.escala
             font.bold: true
-            font.pixelSize: 17 * Tema.escala
         }
 
         Text {
@@ -66,7 +60,7 @@ Popup {
             horizontalAlignment: Text.AlignHCenter
             text: Idioma.t("popup_color_ficha_titulo")
             color: Tema.colorTextoTenue
-            font.pixelSize: 13 * Tema.escala
+            font.pixelSize: 15 * Tema.escala
         }
 
         Row {

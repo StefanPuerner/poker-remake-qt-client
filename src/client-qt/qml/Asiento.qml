@@ -1,24 +1,25 @@
-// Asiento.qml — un jugador sentado a la mesa: avatar circular con anillo de
-// turno/tiempo, placa de nombre/saldo. Extraído de Main.qml.
+// Asiento.qml — un jugador en la mesa.
+//
+// Dos formas con las mismas piezas:
+//   - rival: avatar arriba, placa de nombre y fichas debajo, y sus dos cartas boca
+//     abajo asomando por detrás. En el showdown las cartas pasan delante, crecen y
+//     se voltean, y el avatar se encoge a la esquina de la placa.
+//   - tú (esPropio): avatar y placa en horizontal, abajo a la izquierda. Tus cartas
+//     NO van aquí: son grandes y están en el centro (ver Mesa.qml).
+//
+// Todo se mide en "u" (unidad que da Mesa.qml), no en Tema.escala: la mesa tiene
+// que caber entera en cualquier proporción de pantalla.
 pragma ComponentBehavior: Bound
 import QtQuick
 
-Column {
+Item {
     id: asiento
+    property real u: Tema.escala
     property string saldo
     property string nombre
-    // Para el marco de avatar permanente (ver Tema.marcoPorPartidasGanadas
-    // y Avatar.qml) -- viene de GAME_STATE, así que funciona para
-    // CUALQUIER jugador sentado, no solo el propio.
     property int partidasGanadas: 0
-    // Foto de avatar (2026-10-02) -- ver el comentario gemelo en Mesa.qml.
     property int accountId: 0
-    // Visibilidad a otros jugadores, parte B (2026-09-01 -- ver memoria
-    // qt_progression_review_2026_09_01): loadout REAL de quien esté
-    // sentado aquí, no solo el tier de marco -- mismos campos que ya
-    // pinta PopupPerfilJugador.qml para un perfil público, ahora también
-    // en la mesa. "" = nada equipado en ese slot, igual que en todo el
-    // resto de la app.
+    // Loadout del jugador (viene en GAME_STATE; "" = nada en ese hueco).
     property bool tieneMarcoBasico: false
     property string textura: ""
     property string efecto: ""
@@ -28,186 +29,181 @@ Column {
     property string acabadoLateral1: ""
     property string acabadoLateral2: ""
     property string acabadoSuperior: ""
-    // "activo": este asiento tiene el turno ahora mismo (lo sabe
-    // cualquiera, viene de GAME_STATE). "fraccionTiempo": 1.0 = tiempo
-    // completo, 0.0 = agotado — el servidor difunde el mismo timeout_ms
-    // en cada turno (onTurnoIniciado), así que se anima igual para
-    // cualquier asiento activo, no solo el del propio jugador.
+    // Turno: lo sabe cualquiera, el servidor difunde el plazo real.
     property bool activo: false
     property real fraccionTiempo: 1.0
-    // Inferido del lado del cliente (ver "retirados" en la ventana) —
-    // el asiento entero se atenúa, sigue en la mesa pero el ojo ya no
-    // se detiene ahí.
     property bool retirado: false
-    // Dealer/ciegas de la mano actual (servidor, ver GAME_STATE). Un mismo
-    // asiento puede ser dealer Y small blind a la vez (heads-up: el dealer
-    // paga la ciega pequeña) -- por eso son propiedades independientes, no
-    // un enum "posicion" de un solo valor.
+    // Independientes a propósito: en un mano a mano el dealer también es la ciega.
     property bool esDealer: false
     property bool esSb: false
     property bool esBb: false
-    // Mini-cartas de mesa -- Fase 1 de "segunda ola de cosméticos"
-    // (2026-09-17). "reversoActivo" llega YA RESUELTO desde Mesa.qml
-    // (el mismo valor para todos los asientos rivales -- Mesa.reversoActivo()
-    // decide de una vez el reverso del dealer, o el propio si eres el
-    // único humano; Asiento no vuelve a decidir nada, solo pinta lo que
-    // le llega). "esPropio" distingue tu propia silla, que en escritorio
-    // NO lleva mini-cartas (tu mano ya se ve grande en la barra inferior)
-    // -- ver el bloque de abajo.
     property string reversoActivo: ""
     property bool esPropio: false
-    // Cuántas mini-cartas del abanico se ven (0-2). 2 = siempre; Mesa.qml lo baja a 0
-    // durante el reparto y las va destapando según aterrizan las cartas voladoras.
+    /// Asiento pegado al borde derecho: sus cartas asoman hacia dentro de la mesa.
+    property bool espejo: false
+    /// Primera línea de TU placa ("Te toca, 18 s", "Juega Vera"...).
+    property string estado: ""
+    // Cuántas cartas boca abajo se ven (0-2): Mesa.qml las destapa según aterrizan.
     property int cartasVisibles: 2
-    // Posición aproximada (coordenadas de "destino") del marcador de dealer ("D") o de ciega
-    // ("SB"/"BB") de este asiento, con el avatar en tamaño normal: origen y destino del marcador
-    // viajero que dibuja Mesa.qml cuando los botones rotan.
-    function centroMarcador(tipo, destino) {
-        var w = bloqueAvatar.width;
-        return bloqueAvatar.mapToItem(destino, tipo === "D" ? w - 8 * Tema.escala : w - 12 * Tema.escala,
-                                      8 * Tema.escala);
-    }
-    // ── Showdown sobre la misma mesa (ver docs/plan-animaciones-partida.md) ────────
-    // "muestra" = null: asiento normal. Con datos {cartas: ["AS","KH"], combo: "Pareja",
-    // ganador: bool}: este jugador enseña su mano -- el avatar se reduce al mínimo (solo
-    // para saber de quién son las cartas), las cartas crecen, se voltean y debajo va el
-    // nombre de la combinación. "resaltadas" son las cartas de la mano ganadora: las demás
-    // se atenúan. Lo rellena Mesa.qml.
+    // Showdown: null, o {cartas, combo, ganador, revelada}. Primero se preparan todos
+    // a la vez y luego se revelan de uno en uno (lo lleva Mesa.qml).
     property var muestra: null
-    // All-in: aro dorado pulsando en el avatar hasta el fin de la mano. Eliminado: avatar
-    // apagado. Van AQUÍ (no en Mesa) para seguir al avatar cuando se encoge en el showdown.
     property bool allIn: false
+    /// Aura de temporada (si la lleva puesta): "" | "lidera" | "gana".
+    property string aura: ""
     property bool eliminado: false
     property bool animando: false
     property real velocidad: 1.0
     property var resaltadas: []
-    readonly property bool modoMuestra: muestra !== null && muestra !== undefined
-    // En el showdown primero TODOS los que muestran se preparan a la vez (avatar pequeño, cartas
-    // grandes boca abajo) y luego se revelan uno por uno, en orden de apuesta. Quien enseña
-    // por decisión propia (retirado, ganador sin showdown) se revela nada más prepararse.
+
+    readonly property bool modoMuestra: !esPropio && muestra !== null && muestra !== undefined
     readonly property bool reveladaMuestra: modoMuestra && muestra.revelada === true
-    readonly property real medidaAvatar: modoMuestra ? Math.round(38 * Tema.escala) : Math.round(56 * Tema.escala) + 10
-    // Centro del avatar (aunque esté reducido), en las coordenadas de "destino": de ahí
-    // salen/llegan las fichas del bote.
+    readonly property bool ganador: muestra !== null && muestra !== undefined && muestra.ganador === true
+    readonly property bool apagado: (retirado && !modoMuestra) || eliminado
+    function _ms(base) { return base / Math.max(0.05, velocidad); }
+
+    width: (esPropio ? 178 : 104) * u
+    height: (esPropio ? 58 : 88) * u
+
+    // ── Puntos que usa Mesa.qml para las animaciones ─────────────────────
     function centroAvatar(destino) {
         return bloqueAvatar.mapToItem(destino, bloqueAvatar.width / 2, bloqueAvatar.height / 2);
     }
-    // Centro de la mini-carta "i" (0 o 1) en las coordenadas de "destino" (para que
-    // Mesa.qml sepa adónde mandar cada carta del reparto).
-    function centroMiniCarta(i, destino) {
-        return abanico.mapToItem(destino, abanico.width / 2 + (i - 0.5) * abanico.solapeX,
-                                 abanico.height - abanico.altoCarta / 2);
+    function centroMarcador(tipo, destino) {
+        var m = tipo === "D" ? huecoDealer : huecoCiega;
+        return m.mapToItem(destino, m.width / 2, m.height / 2);
     }
-    readonly property real anchoMiniCarta: abanico.anchoCarta
-    readonly property real altoMiniCarta: abanico.altoCarta
-    readonly property real giroMiniCarta: abanico.pasoAngulo
-    opacity: retirado && !modoMuestra ? 0.45 : 1.0
-    onActivoChanged: anillo.requestPaint()
-    onFraccionTiempoChanged: if (activo)
-        anillo.requestPaint()
-    spacing: 8 * Tema.escala
+    function centroMiniCarta(i, destino) {
+        return abanico.mapToItem(destino, abanico.xDe(i) + abanico.ancho / 2, abanico.alto / 2);
+    }
+    readonly property real anchoMiniCarta: abanico.ancho
+    readonly property real altoMiniCarta: abanico.alto
+    readonly property real giroMiniCarta: abanico.paso
 
+    // ── Cartas del rival ─────────────────────────────────────────────────
     Item {
-        id: bloqueAvatar
-        // Column no centra los hijos de distinto ancho — cada uno se
-        // queda pegado a la izquierda por defecto. Centramos a mano con
-        // "x", que Column no toca (solo gestiona la posición vertical).
-        x: (parent.width - width) / 2
-        // Math.round(56*Tema.escala) -- MISMO valor que Avatar.qml calcula
-        // internamente para su propio "width" (avatar.tamano ahí abajo es
-        // este mismo "56 * Tema.escala"). Bug real corregido aquí
-        // (2026-09-01): antes este contenedor NO redondeaba, así que su
-        // ancho fraccionario no coincidía en resto con el ancho YA
-        // redondeado del Avatar centrado dentro -- el mismo desfase de
-        // subpíxel que "Sistema visual" ya documentó para marcoMetalico/
-        // nucleo en Avatar.qml, aquí aplicado al aro de resplandor del
-        // turno (los dos Rectangle "activo" de abajo, centrados en ESTE
-        // Item): al no compartir resto fraccionario con el Avatar de
-        // dentro, el halo quedaba centrado en el contenedor pero no en el
-        // avatar que realmente se ve, dando un anillo visualmente
-        // descentrado. Con los dos como enteros, la diferencia (10) es
-        // exacta, sin resto.
-        width: asiento.medidaAvatar
-        height: width
-        Behavior on width { NumberAnimation { duration: 450 / Math.max(0.05, asiento.velocidad); easing.type: Easing.InOutCubic } }
+        id: abanico
+        visible: !asiento.esPropio && (asiento.modoMuestra || (!asiento.retirado && !asiento.eliminado))
+        z: asiento.modoMuestra ? 4 : 0
+        property real ancho: (asiento.modoMuestra ? 41 : 25) * asiento.u
+        property real alto: (asiento.modoMuestra ? 57 : 34) * asiento.u
+        property real paso: asiento.modoMuestra ? 0 : 20
+        property real solape: (asiento.modoMuestra ? 44 : 10) * asiento.u
+        Behavior on ancho { NumberAnimation { duration: asiento._ms(420); easing.type: Easing.InOutCubic } }
+        Behavior on alto { NumberAnimation { duration: asiento._ms(420); easing.type: Easing.InOutCubic } }
+        Behavior on paso { NumberAnimation { duration: asiento._ms(420) } }
+        Behavior on solape { NumberAnimation { duration: asiento._ms(420); easing.type: Easing.InOutCubic } }
+        Behavior on x { NumberAnimation { duration: asiento._ms(420); easing.type: Easing.InOutCubic } }
+        Behavior on y { NumberAnimation { duration: asiento._ms(420); easing.type: Easing.InOutCubic } }
+        width: ancho + solape
+        height: alto
+        x: asiento.modoMuestra ? asiento.width / 2 - 42.5 * asiento.u : asiento.espejo ? asiento.width - 71 * asiento.u - width : 71 * asiento.u
+        y: (asiento.modoMuestra ? -9 : 5) * asiento.u
+        function xDe(i) { return i * solape; }
 
-        // Halo del asiento activo: dos anillos concéntricos con
-        // opacidad decreciente en vez de blur de verdad (ver "Sistema
-        // visual", sección 15) — con hasta 9 asientos en mesa, un glow
-        // real en cada uno sí se notaría en hardware modesto.
-        Rectangle {
-            visible: activo
-            anchors.centerIn: parent
-            width: parent.width + 16
-            height: parent.height + 16
-            radius: width / 2
-            color: "transparent"
-            border.width: 7 * Tema.escala
-            border.color: Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b, 0.12)
-        }
-        Rectangle {
-            visible: activo
-            anchors.centerIn: parent
-            // "+6", no "+5" -- mismo motivo que el redondeo de arriba:
-            // con un contenedor ya entero, un margen IMPAR deja una
-            // diferencia impar entre este anillo y su padre, y
-            // anchors.centerIn calcula su posición como esa diferencia
-            // entre 2 -- con 5 (impar) da .5, medio píxel de desfase
-            // otra vez, esta vez en el propio anillo interior. Con 6
-            // (par) la diferencia entre 2 siempre cae en un entero.
-            width: parent.width + 6
-            height: parent.height + 6
-            radius: width / 2
-            color: "transparent"
-            border.width: 3 * Tema.escala
-            border.color: Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b, 0.3)
-        }
-
-        // Anillo del temporizador: QML no tiene el "conic-gradient" de
-        // CSS (un color que rellena según un porcentaje angular), así
-        // que se dibuja a mano con Canvas — un arco que empieza arriba
-        // (-90°) y recorre "fraccionTiempo" de la vuelta completa en
-        // sentido horario. Solo visible en el asiento con turno; pasa a
-        // rojo cuando queda poco tiempo.
-        Canvas {
-            id: anillo
-            // Un poco más grande que el avatar: el marco lo sobrepasa y, sin esto, el
-            // aro quedaba dentro del marco (2026-10-04).
-            anchors.centerIn: parent
-            width: parent.width + 14 * Tema.escala
-            height: width
-            visible: activo
-            // Por encima del avatar (foto, marco, decoraciones): el aro cae en el
-            // borde del avatar y, sin esto, lo tapaba el marco o la foto (2026-10-04).
-            z: 20
-            onPaint: {
-                var ctx = getContext("2d");
-                ctx.reset();
-                var cx = width / 2;
-                var cy = height / 2;
-                var r = width / 2 - 4 * Tema.escala;
-                ctx.strokeStyle = fraccionTiempo < 0.2 ? Tema.colorPeligro : Tema.colorAccent;
-                ctx.lineWidth = 3;
-                ctx.beginPath();
-                ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + fraccionTiempo * 2 * Math.PI);
-                ctx.stroke();
+        Repeater {
+            model: 2
+            delegate: Carta {
+                id: cartaAbanico
+                required property int index
+                property string mostrado: ""
+                readonly property string objetivo: asiento.reveladaMuestra ? (asiento.muestra.cartas[index] || "") : ""
+                // Los valores iniciales de los bindings también disparan
+                // onObjetivoChanged: sin "listo", un asiento que nace con la mano ya
+                // enseñada la volteaba otra vez.
+                property bool listo: false
+                Component.onCompleted: { mostrado = objetivo; listo = true; }
+                onObjetivoChanged: {
+                    if (!listo) return;
+                    if (objetivo !== "" && objetivo === mostrado) return;
+                    if (objetivo !== "") volteoMuestra.restart();
+                    else { volteoMuestra.stop(); giroMuestra.angle = 0; mostrado = ""; }
+                }
+                codigo: mostrado
+                readonly property bool resaltada: asiento.modoMuestra && asiento.resaltadas.indexOf(mostrado) >= 0
+                apagada: asiento.reveladaMuestra && asiento.resaltadas.length > 0 && !resaltada && mostrado !== ""
+                width: abanico.ancho
+                height: abanico.alto
+                reversoSkin: asiento.reversoActivo
+                visible: index < asiento.cartasVisibles
+                transformOrigin: Item.Bottom
+                rotation: (asiento.modoMuestra ? 0 : asiento.espejo ? -8 : 8) + (index - 0.5) * abanico.paso
+                x: abanico.xDe(index)
+                z: resaltada ? 2 + index : index
+                transform: Rotation {
+                    id: giroMuestra
+                    origin.x: cartaAbanico.width / 2
+                    origin.y: cartaAbanico.height / 2
+                    axis { x: 0; y: 1; z: 0 }
+                    angle: 0
+                }
+                SequentialAnimation {
+                    id: volteoMuestra
+                    PauseAnimation { duration: asiento._ms(cartaAbanico.index * 140) }
+                    NumberAnimation { target: giroMuestra; property: "angle"; to: 90; duration: asiento._ms(130); easing.type: Easing.InQuad }
+                    ScriptAction { script: cartaAbanico.mostrado = cartaAbanico.objetivo }
+                    NumberAnimation { target: giroMuestra; property: "angle"; to: 0; duration: asiento._ms(130); easing.type: Easing.OutQuad }
+                }
+                BrilloCarta {
+                    anchors.fill: parent
+                    radio: cartaAbanico.radius
+                    escalaHalo: 0.55
+                    filo: 2
+                    animando: asiento.animando
+                    velocidad: asiento.velocidad
+                    visible: cartaAbanico.resaltada
+                }
             }
         }
+    }
 
+    // ── Avatar ───────────────────────────────────────────────────────────
+    Item {
+        id: bloqueAvatar
+        readonly property real lado: (asiento.esPropio ? 50 : 46) * asiento.u
+        width: lado
+        height: lado
+        z: encogido ? 5 : 2
+        opacity: asiento.apagado ? 0.5 : 1
+        Behavior on opacity { NumberAnimation { duration: 250 } }
+        // En el showdown, encogido, a caballo de la esquina de la placa: solo hace
+        // falta para saber de quién son las cartas.
+        readonly property bool encogido: asiento.modoMuestra
+        // Solo se anima este factor (0 = normal, 1 = showdown). Animando la x y la y, el
+        // avatar se deslizaba también al entrar en la mesa, mientras se colocaba todo.
+        property real paso: encogido ? 1 : 0
+        Behavior on paso { NumberAnimation { duration: asiento._ms(420); easing.type: Easing.InOutCubic } }
+        readonly property real _x0: (asiento.width - lado) / 2
+        readonly property real _y0: 4 * asiento.u
+        x: asiento.esPropio ? 0 : _x0 + (placa.x - lado * 0.62 - _x0) * paso
+        y: asiento.esPropio ? (asiento.height - lado) / 2 : _y0 + (placa.y - lado * 0.10 - _y0) * paso
+        scale: 1 - 0.48 * paso
+
+        // Resplandor de turno: tres anillos que respiran detrás del avatar.
+        Item {
+            anchors.fill: parent
+            z: -1
+            opacity: asiento.activo ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 220 } }
+            Repeater {
+                model: [{ g: 15, a: 0.10 }, { g: 10, a: 0.18 }, { g: 6, a: 0.32 }]
+                delegate: Rectangle {
+                    required property var modelData
+                    anchors.centerIn: parent
+                    width: bloqueAvatar.lado * 1.18 + 2 * modelData.g * asiento.u
+                    height: width
+                    radius: width / 2
+                    color: Tema.conAlfa(Qt.lighter(Tema.colorAccent, 1.2), modelData.a)
+                }
+            }
+        }
         Avatar {
             anchors.centerIn: parent
-            // Reducido en el showdown: mismo Avatar, solo escalado (sin recalcular su interior).
-            scale: asiento.modoMuestra ? (38 * Tema.escala) / (56 * Tema.escala) : 1
-            Behavior on scale { NumberAnimation { duration: 450 / Math.max(0.05, asiento.velocidad); easing.type: Easing.InOutCubic } }
-            letra: nombre.charAt(0)
-            tamano: 56 * Tema.escala
+            letra: asiento.nombre.charAt(0)
+            tamano: bloqueAvatar.lado
             accountId: asiento.accountId
-            // tieneMarcoBasico como 2º argumento -- bug real encontrado
-            // aquí también (2026-09-01, tercera vez en un sitio distinto,
-            // ver memoria qt_marco_seat_ring_contrast_bug): sin él, un
-            // jugador con Hierro por victoria contra bots (sin
-            // partidasGanadas "de verdad") se veía sin marco en la mesa.
-            marco: Tema.marcoPorPartidasGanadas(partidasGanadas, tieneMarcoBasico)
+            marco: Tema.marcoPorPartidasGanadas(asiento.partidasGanadas, asiento.tieneMarcoBasico)
             textura: asiento.textura
             efecto: asiento.efecto
             decoracionLateral1: asiento.decoracionLateral1
@@ -216,286 +212,170 @@ Column {
             acabadoLateral1: asiento.acabadoLateral1
             acabadoLateral2: asiento.acabadoLateral2
             acabadoSuperior: asiento.acabadoSuperior
-            // Dorado solo cuando de verdad es tu turno — antes era
-            // dorado siempre, así que "activo" no se distinguía de un
-            // asiento cualquiera más que por el aro del tiempo.
-            colorBorde: activo ? Tema.colorAccent : Tema.colorBorde
+            aura: asiento.apagado ? "" : asiento.aura
+            colorBorde: asiento.activo ? Tema.colorAccent : Tema.colorBorde
         }
-
+        // Tiempo que le queda (por encima del marco y las decoraciones).
+        Canvas {
+            id: anillo
+            anchors.centerIn: parent
+            width: parent.width + 18 * asiento.u
+            height: width
+            visible: asiento.activo
+            z: 20
+            property real fraccion: asiento.fraccionTiempo
+            onFraccionChanged: if (visible) requestPaint()
+            onVisibleChanged: if (visible) requestPaint()
+            onPaint: {
+                var ctx = getContext("2d");
+                ctx.reset();
+                var c = width / 2, r = c - 3.4 * asiento.u;
+                ctx.lineCap = "round";
+                ctx.lineWidth = 3.6 * asiento.u;
+                ctx.strokeStyle = Qt.rgba(0, 0, 0, 0.45);
+                ctx.beginPath(); ctx.arc(c, c, r, 0, 2 * Math.PI); ctx.stroke();
+                ctx.lineWidth = 2.6 * asiento.u;
+                ctx.strokeStyle = fraccion < 0.2 ? "#F0654F" : Qt.lighter(Tema.colorAccent, 1.25);
+                ctx.beginPath(); ctx.arc(c, c, r, -Math.PI / 2, -Math.PI / 2 + Math.max(0.001, fraccion) * 2 * Math.PI); ctx.stroke();
+            }
+        }
+        // All-in: aro que late hasta el fin de la mano.
         Rectangle {
             visible: asiento.allIn
             anchors.centerIn: parent
-            width: parent.width + 8
+            width: parent.width * 1.18 + 8 * asiento.u
             height: width
             radius: width / 2
             color: "transparent"
-            border.width: 3 * Tema.escala
-            border.color: Tema.colorAccent
+            border.width: 3 * asiento.u
+            border.color: Tema.colorPeligro
             z: 5
             SequentialAnimation on opacity {
                 loops: Animation.Infinite
                 running: asiento.allIn && asiento.animando
-                NumberAnimation { to: 0.35; duration: 650 / Math.max(0.05, asiento.velocidad); easing.type: Easing.InOutSine }
-                NumberAnimation { to: 1.0; duration: 650 / Math.max(0.05, asiento.velocidad); easing.type: Easing.InOutSine }
+                NumberAnimation { to: 0.35; duration: asiento._ms(650); easing.type: Easing.InOutSine }
+                NumberAnimation { to: 1.0; duration: asiento._ms(650); easing.type: Easing.InOutSine }
             }
         }
+        // Eliminado.
         Rectangle {
-            id: discoApagado
             visible: opacity > 0
             opacity: asiento.eliminado ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 450 } }
             anchors.centerIn: parent
-            width: parent.width - 2
+            width: parent.width
             height: width
             radius: width / 2
-            color: Qt.rgba(0, 0, 0, 0.68)
+            color: Qt.rgba(0, 0, 0, 0.62)
             z: 6
             scale: asiento.eliminado ? 1 : 1.25
             Behavior on scale { NumberAnimation { duration: 450; easing.type: Easing.OutBounce } }
-            Text {
+            IconoLinea {
                 anchors.centerIn: parent
-                text: "✕"
-                color: Qt.rgba(1, 1, 1, 0.75)
-                font.pixelSize: parent.width * 0.5
-            }
-        }
-
-        // Marcadores de dealer/ciegas -- esquina superior derecha del
-        // avatar, un poco montados sobre el borde (mismo sitio que usa
-        // cualquier app de póker para el botón de dealer). En un Row para
-        // que quepan los dos a la vez en heads-up (dealer = SB). El disco
-        // de dealer reutiliza colorAccent (mismo "esto importa" que ya usan
-        // el aro de turno y los botones); la píldora de ciega es
-        // deliberadamente más discreta -- SB/BB es información de apoyo,
-        // no debe competir visualmente con de quién es el turno.
-        Row {
-            visible: esDealer || esSb || esBb
-            // Con el avatar reducido (showdown) los marcadores ocuparían casi todo el avatar y
-            // taparían sus decoraciones: se apartan hacia abajo a la derecha (esa esquina no
-            // lleva decoraciones: los laterales están a los lados y la superior arriba) y se
-            // hacen un poco más pequeños, así se ven el avatar y los marcadores.
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.rightMargin: (asiento.modoMuestra ? -20 : -2) * Tema.escala
-            anchors.topMargin: asiento.modoMuestra ? parent.height * 0.55 : -2 * Tema.escala
-            Behavior on anchors.rightMargin { NumberAnimation { duration: 450 / Math.max(0.05, asiento.velocidad) } }
-            Behavior on anchors.topMargin { NumberAnimation { duration: 450 / Math.max(0.05, asiento.velocidad) } }
-            scale: asiento.modoMuestra ? 0.8 : 1
-            transformOrigin: Item.TopLeft
-            Behavior on scale { NumberAnimation { duration: 450 / Math.max(0.05, asiento.velocidad) } }
-            spacing: 2 * Tema.escala
-            z: 10
-
-            Rectangle {
-                id: discoDealer
-                visible: esDealer
-                width: 20 * Tema.escala
-                height: 20 * Tema.escala
-                radius: width / 2
-                color: Tema.colorAccent
-                border.width: 1.5
-                border.color: Tema.colorFondo
-                Text {
-                    anchors.centerIn: parent
-                    text: "D"
-                    font.bold: true
-                    font.pixelSize: 11 * Tema.escala
-                    font.family: Tema.fuenteElegante
-                    color: Tema.colorFondo
-                }
-            }
-            Rectangle {
-                id: pildoraCiega
-                visible: esSb || esBb
-                width: textoCiega.implicitWidth + 8 * Tema.escala
-                height: 18 * Tema.escala
-                radius: height / 2
-                color: Tema.colorPanel
-                border.width: 1
-                border.color: Tema.colorBorde
-                Text {
-                    id: textoCiega
-                    anchors.centerIn: parent
-                    text: esSb ? "SB" : "BB"
-                    font.bold: true
-                    font.pixelSize: 9 * Tema.escala
-                    font.family: Tema.fuenteElegante
-                    // colorAccent, no colorTextoTenue -- el tenue se leía
-                    // mal sobre el fondo oscuro de la píldora (confirmado
-                    // con una captura real). El tamaño/forma ya la
-                    // distingue del disco de dealer sin necesidad de
-                    // sacrificar legibilidad con un color de bajo contraste.
-                    color: Tema.colorAccent
-                }
+                width: parent.width * 0.52
+                height: width
+                nombre: "cerrar"
+                color: Qt.rgba(1, 1, 1, 0.8)
             }
         }
     }
-    // Placa de nombre/saldo + mini-cartas de mesa, YA JUNTAS al lado del
-    // nombre (rediseño 2026-09-17, pedido explícito: "colocalas a un lado
-    // del nombre del avatar" -- antes iban en una fila propia debajo de
-    // toda la silla). Un Item con anchors a mano en vez de un Row: dentro
-    // de un positioner (Row/Column) los hijos no admiten anchors propios,
-    // y aquí la placa y el abanico necesitan alinearse por su centro
-    // vertical, no solo colocarse uno detrás del otro.
+
+    // ── Botón de dealer y ciega ──────────────────────────────────────────
+    // Abajo a la izquierda del avatar: a la derecha están las cartas y arriba la corona.
     Item {
-        id: filaNombreYCartas
-        x: (parent.width - width) / 2
-        readonly property real espacioCartas: 4 * Tema.escala
-        readonly property bool mostrarCartas: asiento.modoMuestra || (!esPropio && !retirado)
-        width: placaNombre.width + (mostrarCartas ? espacioCartas + abanico.width : 0)
-        height: Math.max(placaNombre.height, mostrarCartas ? abanico.height : 0)
-
-        Rectangle {
-            id: placaNombre
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            color: Tema.colorPanel
-            opacity: 0.70
-            border.width: 2
-            border.color: asiento.modoMuestra && asiento.muestra.ganador ? Tema.colorAccent : Tema.colorBorde
-            width: infoAsiento.width * 1.2
-            height: infoAsiento.height * 1.
-            radius: width / 10
-            Column {
-                id: infoAsiento
-                anchors.centerIn: parent
-                Text {
-                    text: nombre
-                    color: Tema.colorTexto
-                    font.pixelSize: 13 * Tema.escala
-                    font.family: Tema.fuenteElegante
-                }
-                Row {
-                    spacing: 3 * Tema.escala
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: saldo
-                        color: Tema.colorAccent
-                        font.bold: true
-                        font.pixelSize: 13 * Tema.escala
-                        font.family: Tema.fuenteElegante
-                    }
-                    IconoFicha {
-                        width: 10 * Tema.escala
-                        height: width
-                        anchors.verticalCenter: parent.verticalCenter
-                        colorFicha: Tema.colorAccent
-                    }
-                }
-            }
-        }
-
-        // Abanico de mini-cartas boca abajo -- SOLO rivales, no la propia
-        // silla (la mano propia ya se ve grande en la barra inferior;
-        // duplicarla aquí sería ruido, pedido explícito 2026-09-17: "en
-        // escritorio ya son visibles directamente"). Se oculta del todo
-        // (no solo atenuada) al retirarse -- mismo criterio que el resto
-        // del asiento, y también cuando llega el showdown real (overlay
-        // aparte, ver showdownAbierto en Main.qml) porque ese overlay ya
-        // es la revelación de verdad, no hace falta ninguna animación de
-        // "voltear" aquí.
-        //
-        // Reutiliza la técnica de "coronaDeCartas" en Avatar.qml (marco
-        // de escalera real/póker de ases): cada carta gira sobre su
-        // propia base (transformOrigin: Item.Bottom) con un ángulo
-        // centrado por índice -- misma fórmula "(index - (N-1)/2) *
-        // pasoAngulo", aquí con N=2 fijo. A diferencia de la corona (que
-        // reparte las cartas en un arco alrededor del marco), aquí no hay
-        // círculo -- las dos comparten el mismo punto de apoyo abajo y
-        // solo se desplazan un poco en horizontal, dando el aspecto de
-        // "abanico de mano" solapado e inclinado que pidió el usuario en
-        // vez de las dos cartas rectas de antes.
-        Item {
-            id: abanico
-            visible: filaNombreYCartas.mostrarCartas
-            anchors.left: placaNombre.right
-            anchors.leftMargin: filaNombreYCartas.espacioCartas
-            anchors.verticalCenter: placaNombre.verticalCenter
-            property real anchoCarta: (asiento.modoMuestra ? 42 : 24) * Tema.escala
-            property real altoCarta: (asiento.modoMuestra ? 58 : 32) * Tema.escala
-            property real pasoAngulo: asiento.modoMuestra ? 5 : 24
-            property real solapeX: (asiento.modoMuestra ? 34 : 10) * Tema.escala
-            Behavior on anchoCarta { NumberAnimation { duration: 450 / Math.max(0.05, asiento.velocidad); easing.type: Easing.InOutCubic } }
-            Behavior on altoCarta { NumberAnimation { duration: 450 / Math.max(0.05, asiento.velocidad); easing.type: Easing.InOutCubic } }
-            Behavior on pasoAngulo { NumberAnimation { duration: 450 / Math.max(0.05, asiento.velocidad) } }
-            Behavior on solapeX { NumberAnimation { duration: 450 / Math.max(0.05, asiento.velocidad); easing.type: Easing.InOutCubic } }
-            width: anchoCarta + solapeX
-            height: altoCarta * 1.15
-
-            Repeater {
-                model: 2
-                delegate: Carta {
-                    id: cartaAbanico
-                    required property int index
-                    // La cara solo se ve tras el volteo (Rotation por el eje Y, como las
-                    // comunitarias): boca abajo -> canto -> cara.
-                    property string mostrado: ""
-                    readonly property string objetivo: asiento.reveladaMuestra ? (asiento.muestra.cartas[index] || "") : ""
-                    // El modelo de jugadores se reconstruye en cada GAME_STATE, así que este asiento
-                    // puede nacer con la mano ya revelada: se ve directamente, sin volteo. "listo": los
-                    // valores iniciales de los bindings también disparan onObjetivoChanged y, sin él, la
-                    // mano se volteaba de nuevo con cada actualización de la mesa.
-                    property bool listo: false
-                    Component.onCompleted: { mostrado = objetivo; listo = true; }
-                    onObjetivoChanged: {
-                        if (!listo) return;
-                        if (objetivo !== "" && objetivo === mostrado) return;
-                        if (objetivo !== "") volteoMuestra.restart();
-                        else { volteoMuestra.stop(); giroMuestra.angle = 0; mostrado = ""; }
-                    }
-                    codigo: mostrado
-                    // Cara con degradado blanco -> gris claro: las dos del abanico se solapan y, blanco
-                    // sobre blanco, se fundían. La de atrás (index 0) va un tono más gris.
-                    degradadoCara: true
-                    tonoCara: index
-                    width: abanico.anchoCarta
-                    height: abanico.altoCarta
-                    reversoSkin: asiento.reversoActivo
-                    visible: index < asiento.cartasVisibles
-                    // Solo se resaltan las cartas de la mano ganadora (aro dorado, abajo); las
-                    // demás no se atenúan.
-                    transformOrigin: Item.Bottom
-                    rotation: (index - 0.5) * abanico.pasoAngulo
-                    x: abanico.width / 2 - width / 2 + (index - 0.5) * abanico.solapeX
-                    y: abanico.height - height
-                    z: asiento.modoMuestra && asiento.resaltadas.indexOf(mostrado) >= 0 ? 2 + index : index
-                    transform: Rotation {
-                        id: giroMuestra
-                        origin.x: cartaAbanico.width / 2
-                        origin.y: cartaAbanico.height / 2
-                        axis { x: 0; y: 1; z: 0 }
-                        angle: 0
-                    }
-                    SequentialAnimation {
-                        id: volteoMuestra
-                        PauseAnimation { duration: cartaAbanico.index * 140 / Math.max(0.05, asiento.velocidad) }
-                        NumberAnimation { target: giroMuestra; property: "angle"; to: 90; duration: 130 / Math.max(0.05, asiento.velocidad); easing.type: Easing.InQuad }
-                        ScriptAction { script: cartaAbanico.mostrado = cartaAbanico.objetivo }
-                        NumberAnimation { target: giroMuestra; property: "angle"; to: 0; duration: 130 / Math.max(0.05, asiento.velocidad); easing.type: Easing.OutQuad }
-                    }
-                    // Cartas de la mano ganadora: filo dorado + halo que late (BrilloCarta.qml).
-                    BrilloCarta {
-                        anchors.fill: parent
-                        radio: parent.radius
-                        escalaHalo: 0.6
-                        filo: 2
-                        animando: asiento.animando
-                        velocidad: asiento.velocidad
-                        visible: asiento.modoMuestra && asiento.resaltadas.indexOf(cartaAbanico.mostrado) >= 0
-                    }
-                }
-            }
-        }
+        id: huecoDealer
+        z: 7
+        width: 20 * asiento.u
+        height: width
+        x: asiento.esPropio ? -9 * asiento.u : asiento.espejo ? asiento.width - 20 * asiento.u - width : 20 * asiento.u
+        y: (asiento.esPropio ? 36 : 29) * asiento.u
+        visible: opacity > 0
+        opacity: asiento.esDealer && !asiento.modoMuestra ? 1 : 0
+        MarcadorMesa { anchors.centerIn: parent; tipo: "D"; u: asiento.u }
+    }
+    Item {
+        id: huecoCiega
+        z: 7
+        width: 24 * asiento.u
+        height: 17 * asiento.u
+        // Junto al dealer si coinciden (mano a mano); si no, en su sitio.
+        x: huecoDealer.x + (asiento.espejo ? (asiento.esDealer ? huecoDealer.width + 1 * asiento.u : 0) : asiento.esDealer ? -width - 1 * asiento.u : -4 * asiento.u)
+        y: huecoDealer.y + 2 * asiento.u
+        visible: opacity > 0
+        opacity: (asiento.esSb || asiento.esBb) && !asiento.modoMuestra ? 1 : 0
+        MarcadorMesa { anchors.centerIn: parent; tipo: asiento.esBb ? "BB" : "SB"; u: asiento.u }
     }
 
-    // Nombre de la combinación bajo las cartas reveladas.
-    Text {
-        visible: asiento.modoMuestra && asiento.muestra.combo !== ""
-        x: (parent.width - width) / 2
-        text: asiento.modoMuestra ? asiento.muestra.combo : ""
-        color: asiento.modoMuestra && asiento.muestra.ganador ? Tema.colorAccent : Tema.colorTextoTenue
-        font.bold: asiento.modoMuestra && asiento.muestra.ganador
-        font.pixelSize: 12 * Tema.escala
-        font.family: Tema.fuenteElegante
+    // ── Placa ────────────────────────────────────────────────────────────
+    Superficie {
+        id: placa
+        z: 3
+        readonly property real maximo: (asiento.esPropio ? 116 : 104) * asiento.u
+        width: asiento.esPropio ? maximo
+               : Math.min(maximo, Math.max(74 * asiento.u, Math.max(textoNombre.implicitWidth, filaSaldo.width) + 18 * asiento.u))
+        height: (asiento.esPropio ? 50 : 38) * asiento.u
+        x: asiento.esPropio ? 62 * asiento.u : (asiento.width - width) / 2
+        y: asiento.esPropio ? (asiento.height - height) / 2 : 48 * asiento.u
+        radio: 9 * asiento.u
+        separacion: 2 * asiento.u
+        fuerzaHilo: asiento.activo || asiento.ganador ? 1.0 : 0.42
+        opacity: asiento.apagado && !asiento.esPropio ? 0.62 : 1
+        Behavior on opacity { NumberAnimation { duration: 250 } }
+        Behavior on width { enabled: asiento.animando; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+        Column {
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -0.5 * asiento.u
+            x: asiento.esPropio ? 11 * asiento.u : 5 * asiento.u
+            width: parent.width - 2 * x
+            spacing: (asiento.esPropio ? 0 : -1.5) * asiento.u
+            Text {
+                id: textoNombre
+                width: parent.width
+                horizontalAlignment: asiento.esPropio ? Text.AlignLeft : Text.AlignHCenter
+                elide: Text.ElideRight
+                text: asiento.esPropio ? asiento.estado : asiento.nombre
+                color: asiento.esPropio && asiento.activo ? Tema.colorOroTexto : Tema.colorTexto
+                font.pixelSize: (asiento.esPropio ? 12.5 : 13.5) * asiento.u
+                // Tu estado lleva los segundos al final: se encoge antes que cortarlos.
+                fontSizeMode: asiento.esPropio ? Text.HorizontalFit : Text.FixedSize
+                minimumPixelSize: Math.max(1, 9 * asiento.u)
+                font.family: Tema.fuenteElegante
+                font.bold: asiento.esPropio
+            }
+            Row {
+                id: filaSaldo
+                x: asiento.esPropio ? 0 : (parent.width - width) / 2
+                spacing: 4 * asiento.u
+                Text {
+                    id: textoSaldo
+                    anchors.verticalCenter: parent.verticalCenter
+                    // El saldo corre hasta el valor nuevo (al apostar y al cobrar).
+                    property real mostrado: parseInt(asiento.saldo) || 0
+                    property bool listo: false
+                    Component.onCompleted: listo = true
+                    Behavior on mostrado { enabled: textoSaldo.listo; NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
+                    readonly property bool enPalabras: !asiento.esPropio && (asiento.modoMuestra ? asiento.muestra.combo !== "" : asiento.apagado)
+                    width: Math.min(implicitWidth, placa.maximo - 14 * asiento.u - (iconoSaldo.visible ? iconoSaldo.width + 4 * asiento.u : 0))
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 7 * asiento.u
+                    text: !enPalabras ? Idioma.num(mostrado)
+                          : asiento.modoMuestra ? asiento.muestra.combo
+                          : asiento.eliminado ? Idioma.t("mesa_eliminado") : Idioma.t("mesa_retirado")
+                    color: Tema.colorOroTexto
+                    font.bold: true
+                    font.pixelSize: (asiento.esPropio ? 22 : 13.5) * asiento.u
+                    font.family: Tema.fuenteElegante
+                }
+                IconoFicha {
+                    id: iconoSaldo
+                    visible: !textoSaldo.enPalabras
+                    width: textoSaldo.font.pixelSize * 0.82
+                    height: width
+                    anchors.verticalCenter: parent.verticalCenter
+                    colorFicha: Tema.colorOroTexto
+                }
+            }
+        }
     }
 }

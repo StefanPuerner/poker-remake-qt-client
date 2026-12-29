@@ -1,28 +1,26 @@
-// PopupAcabado.qml — elegir el acabado (el metal) de una decoración al
-// equiparla. Fase 2 del material (ver docs/plan-material-cosmeticos.md);
-// pedido del usuario, 2026-09-10: "al equipar un cosmético que tiene color
-// intercambiable, antes de equiparse salta una ventana flotante donde eliges
-// el color, y luego sigue la asignación normal".
+// PopupAcabado.qml — mismo papel que el de escritorio (ver
+// src/client-qt/qml/PopupAcabado.qml, con el porqué completo): elegir el
+// metal de una decoración al equiparla, entre los de los marcos que ya has
+// ganado, con el de tu marco marcado ("" = sigue al marco).
 //
-// Enseña la decoración en cada metal que ya has ganado, del hierro al de tu
-// marco ("solo se puede bajar, nunca subir" -- el servidor lo vuelve a
-// comprobar), con el de tu marco ya marcado. Ese se manda como "" = sigue al
-// marco: si tu marco sube, la decoración sube con él. Uno más bajo se queda
-// fijo. Main.qml::equiparConAcabado() decide si hace falta preguntar.
+// Diferencias con escritorio, las de siempre en qml-mobile/: celdas del
+// tamaño táctil (Tema.tactil), respuesta al pulsar en vez de al pasar el
+// ratón, y registro en EstadoOverlays para que el gesto de atrás de Android
+// cierre este popup y no navegue la pantalla de detrás.
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    padding: 24 * Tema.escala
+    padding: 20 * Tema.escala
     // Modo lateral: ventana ancha y fija (antes salía tan estrecha como la fila de
     // metales, y el selector de lado se desbordaba por los costados).
-    width: popup.modoLateral ? Math.min(popup.parent.width - 40 * Tema.escala, 600 * Tema.escala) : implicitWidth
+    width: popup.modoLateral ? Math.min(popup.parent.width - 32 * Tema.escala, 560 * Tema.escala) : implicitWidth
 
     signal acabadoElegido(string slot, string codigo, string acabado)
     // Quitar la decoración de un lado (solo en modo lateral).
@@ -48,6 +46,7 @@ Popup {
     property string marco: ""
     property string elegido: ""
     readonly property var metales: Tema.metalesHasta(popup.marco)
+    readonly property real anchoCelda: Math.max(Tema.tactil, 72 * Tema.escala)
 
     function abrirLateral(codigo, nombre, marco, enIzq, enDer) {
         popup.modoLateral = true;
@@ -77,21 +76,16 @@ Popup {
                + (metal === "oro" ? "" : "_" + metal) + ".png";
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
-        spacing: 14 * Tema.escala
+        spacing: 12 * Tema.escala
 
         Text {
             text: popup.modoLateral ? popup.nombre : Idioma.t("popup_acabado_titulo")
             color: Tema.colorTexto
             font.family: Tema.fuenteElegante
-            font.pixelSize: (popup.modoLateral ? 22 : 17) * Tema.escala
+            font.pixelSize: 22 * Tema.escala
+            font.bold: true
         }
         // Lado (solo decoraciones laterales).
         Column {
@@ -101,7 +95,7 @@ Popup {
             Text {
                 text: Idioma.t("popup_deco_lado")
                 color: Tema.colorTextoTenue
-                font.pixelSize: 11 * Tema.escala
+                font.pixelSize: 15 * Tema.escala
             }
             SelectorSegmentado {
                 width: parent.width
@@ -116,13 +110,13 @@ Popup {
             wrapMode: Text.WordWrap
             text: Idioma.t("popup_acabado_descripcion")
             color: Tema.colorTextoTenue
-            font.pixelSize: 11 * Tema.escala
+            font.pixelSize: 15 * Tema.escala
         }
 
         Row {
             id: filaMetales
             visible: !popup.modoLateral || popup.conMetal
-            spacing: 10 * Tema.escala
+            spacing: 8 * Tema.escala
 
             Repeater {
                 model: popup.metales
@@ -130,35 +124,35 @@ Popup {
                     id: celda
                     required property string modelData
                     readonly property bool marcado: popup.elegido === celda.modelData
-                    width: 88 * Tema.escala
-                    height: 116 * Tema.escala
+                    width: popup.anchoCelda
+                    height: popup.anchoCelda * 1.35
                     radius: 10 * Tema.escala
                     color: celda.marcado
                            ? Qt.rgba(Tema.colorAccent.r, Tema.colorAccent.g, Tema.colorAccent.b, 0.14)
-                           : (zona.containsMouse
-                              ? Qt.rgba(Tema.colorTexto.r, Tema.colorTexto.g, Tema.colorTexto.b, 0.06)
+                           : (zona.pressed
+                              ? Qt.rgba(Tema.colorTexto.r, Tema.colorTexto.g, Tema.colorTexto.b, 0.08)
                               : "transparent")
                     border.width: celda.marcado ? 2 : 1
                     border.color: celda.marcado ? Tema.colorAccent : Tema.colorBorde
 
                     Column {
                         anchors.centerIn: parent
-                        spacing: 4 * Tema.escala
+                        spacing: 3 * Tema.escala
 
                         Image {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            width: 56 * Tema.escala
+                            width: popup.anchoCelda * 0.66
                             height: width
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             mipmap: true
-                            source: popup.rutaIcono(celda.modelData)
+                            source: filaMetales.visible ? popup.rutaIcono(celda.modelData) : ""
                         }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: Tema.nombresMetal[celda.modelData]
                             color: celda.marcado ? Tema.colorAccent : Tema.colorTexto
-                            font.pixelSize: 12 * Tema.escala
+                            font.pixelSize: 13 * Tema.escala
                             font.bold: celda.marcado
                         }
                         // Opacidad y no "visible": así todas las celdas miden
@@ -168,14 +162,12 @@ Popup {
                             text: Idioma.t("etiqueta_tu_marco")
                             opacity: celda.modelData === popup.marco ? 1 : 0
                             color: Tema.colorTextoTenue
-                            font.pixelSize: 10 * Tema.escala
+                            font.pixelSize: 15 * Tema.escala
                         }
                     }
                     MouseArea {
                         id: zona
                         anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
                         onClicked: popup.elegido = celda.modelData
                     }
                 }
@@ -188,13 +180,12 @@ Popup {
 
             BotonContorno {
                 text: Idioma.t("boton_cancelar")
-                colorBorde: Tema.colorBorde
                 onClicked: popup.close()
             }
             // Quitarla de donde esté puesta (solo en modo lateral).
             BotonContorno {
                 visible: popup.modoLateral && (popup.enIzq || popup.enDer)
-                text: Idioma.t("boton_quitar")
+                text: Idioma.t("tienda_quitarlo")
                 colorBorde: Tema.colorPeligro
                 onClicked: {
                     if (popup.enIzq && popup.ladoIndice !== 1) popup.quitado("decoracion_lateral_1");
@@ -203,7 +194,7 @@ Popup {
                 }
             }
             BotonRelleno {
-                text: Idioma.t("boton_equipar")
+                text: Idioma.t("tienda_ponerlo")
                 onClicked: {
                     var ac = (!popup.modoLateral || popup.conMetal) && popup.elegido !== popup.marco ? popup.elegido : "";
                     if (popup.modoLateral) {

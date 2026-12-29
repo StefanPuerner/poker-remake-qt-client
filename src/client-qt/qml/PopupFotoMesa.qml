@@ -8,13 +8,13 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    width: Math.min(340 * Tema.escala, (parent ? parent.width : 340) - 60 * Tema.escala)
+    width: Math.min(320 * Tema.escala, (parent ? parent.width : 320) - 40 * Tema.escala)
     padding: 20 * Tema.escala
 
     property string nombreObjeto: ""
@@ -44,12 +44,6 @@ Popup {
         popup.open();
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
         width: popup.availableWidth
@@ -62,8 +56,8 @@ Popup {
             text: popup.nombreObjeto
             color: Tema.colorTexto
             font.family: Tema.fuenteElegante
+            font.pixelSize: 22 * Tema.escala
             font.bold: true
-            font.pixelSize: 17 * Tema.escala
         }
 
         Text {
@@ -72,7 +66,7 @@ Popup {
             wrapMode: Text.WordWrap
             text: Idioma.t("texto_foto_mesa_presets")
             color: Tema.colorTextoTenue
-            font.pixelSize: 13 * Tema.escala
+            font.pixelSize: 15 * Tema.escala
         }
 
         // Los 4 huecos. El activo lleva el borde dorado.
@@ -86,8 +80,8 @@ Popup {
                 delegate: Rectangle {
                     id: hueco
                     required property var modelData
-                    width: 60 * Tema.escala
-                    height: 60 * Tema.escala
+                    width: 52 * Tema.escala
+                    height: 52 * Tema.escala
                     radius: 8 * Tema.escala
                     clip: true
                     color: Tema.colorFondo
@@ -150,7 +144,7 @@ Popup {
 
             BotonContorno {
                 visible: popup.equipado
-                text: Idioma.t("boton_quitar")
+                text: Idioma.t("tienda_quitarlo")
                 onClicked: {
                     popup.quitar();
                     popup.close();
@@ -158,7 +152,7 @@ Popup {
             }
             BotonRelleno {
                 visible: !popup.equipado
-                text: Idioma.t("boton_equipar")
+                text: Idioma.t("tienda_ponerlo")
                 onClicked: {
                     popup.equipar();
                     popup.close();

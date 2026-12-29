@@ -11,7 +11,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -21,8 +21,6 @@ Popup {
     // Modo lateral: ventana ancha y fija (antes salía tan estrecha como la fila de
     // metales, y el selector de lado se desbordaba por los costados).
     width: popup.modoLateral ? Math.min(popup.parent.width - 32 * Tema.escala, 560 * Tema.escala) : implicitWidth
-    onOpened: EstadoOverlays.popupActivo = popup
-    onClosed: if (EstadoOverlays.popupActivo === popup) EstadoOverlays.popupActivo = null
 
     signal acabadoElegido(string slot, string codigo, string acabado)
     // Quitar la decoración de un lado (solo en modo lateral).
@@ -78,12 +76,6 @@ Popup {
                + (metal === "oro" ? "" : "_" + metal) + ".png";
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
         spacing: 12 * Tema.escala
@@ -92,7 +84,8 @@ Popup {
             text: popup.modoLateral ? popup.nombre : Idioma.t("popup_acabado_titulo")
             color: Tema.colorTexto
             font.family: Tema.fuenteElegante
-            font.pixelSize: (popup.modoLateral ? 22 : 16) * Tema.escala
+            font.pixelSize: 22 * Tema.escala
+            font.bold: true
         }
         // Lado (solo decoraciones laterales).
         Column {
@@ -102,7 +95,7 @@ Popup {
             Text {
                 text: Idioma.t("popup_deco_lado")
                 color: Tema.colorTextoTenue
-                font.pixelSize: 11 * Tema.escala
+                font.pixelSize: 15 * Tema.escala
             }
             SelectorSegmentado {
                 width: parent.width
@@ -117,7 +110,7 @@ Popup {
             wrapMode: Text.WordWrap
             text: Idioma.t("popup_acabado_descripcion")
             color: Tema.colorTextoTenue
-            font.pixelSize: 11 * Tema.escala
+            font.pixelSize: 15 * Tema.escala
         }
 
         Row {
@@ -153,13 +146,13 @@ Popup {
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             mipmap: true
-                            source: popup.rutaIcono(celda.modelData)
+                            source: filaMetales.visible ? popup.rutaIcono(celda.modelData) : ""
                         }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: Tema.nombresMetal[celda.modelData]
                             color: celda.marcado ? Tema.colorAccent : Tema.colorTexto
-                            font.pixelSize: 11 * Tema.escala
+                            font.pixelSize: 13 * Tema.escala
                             font.bold: celda.marcado
                         }
                         // Opacidad y no "visible": así todas las celdas miden
@@ -169,7 +162,7 @@ Popup {
                             text: Idioma.t("etiqueta_tu_marco")
                             opacity: celda.modelData === popup.marco ? 1 : 0
                             color: Tema.colorTextoTenue
-                            font.pixelSize: 9 * Tema.escala
+                            font.pixelSize: 15 * Tema.escala
                         }
                     }
                     MouseArea {
@@ -187,13 +180,12 @@ Popup {
 
             BotonContorno {
                 text: Idioma.t("boton_cancelar")
-                colorBorde: Tema.colorBorde
                 onClicked: popup.close()
             }
             // Quitarla de donde esté puesta (solo en modo lateral).
             BotonContorno {
                 visible: popup.modoLateral && (popup.enIzq || popup.enDer)
-                text: Idioma.t("boton_quitar")
+                text: Idioma.t("tienda_quitarlo")
                 colorBorde: Tema.colorPeligro
                 onClicked: {
                     if (popup.enIzq && popup.ladoIndice !== 1) popup.quitado("decoracion_lateral_1");
@@ -202,7 +194,7 @@ Popup {
                 }
             }
             BotonRelleno {
-                text: Idioma.t("boton_equipar")
+                text: Idioma.t("tienda_ponerlo")
                 onClicked: {
                     var ac = (!popup.modoLateral || popup.conMetal) && popup.elegido !== popup.marco ? popup.elegido : "";
                     if (popup.modoLateral) {

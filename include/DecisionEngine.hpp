@@ -2,25 +2,19 @@
  * @file DecisionEngine.hpp
  * @brief Motor de decisión de la IA: calcula la acción de un Bot.
  *
- * Overhaul (v0.12): el motor anterior decidía con umbrales fijos que apenas
- * dependían del PRECIO de la apuesta y estrechaba el rango del rival igual ante
- * una apuesta mínima que ante un all-in -- exactamente lo que explota quien
- * juega sin subida mínima (apostar 1 ficha, o "subir siempre"). El motor actual
- * se apoya en tres ideas:
+ * Tercera versión (2026-12-28, ver docs/plan-bots-2.md):
  *
- *  1. **Equity contra un rango ponderado por el TAMAÑO de la apuesta.** El
- *     rango del rival se ordena por fuerza sobre la mesa actual y se pondera
- *     con q^gamma, donde gamma crece con apuesta/bote (una apuesta de 1 ficha
- *     casi no dice nada; una del tamaño del bote, mucho). Sirve igual con o sin
- *     subida mínima y con cualquier tipo de límite.
- *  2. **Igualar si equity >= precio** (bote a favor), con un margen y un ruido
- *     que dependen de la dificultad, en vez de umbrales fijos.
- *  3. **Todo tamaño de apuesta sale de los límites reales de la partida**
- *     (calcularLimitesRaise): No-Limit con o sin mínimo, Pot-Limit y Fixed-Limit.
+ *  1. **Qué lleva cada rival** se deduce de TODO lo que ha hecho en la mano, desde
+ *     antes del flop: cada acción deja una franja de manos o pesa más las fuertes,
+ *     según su tamaño. Los proyectos cuentan. Lo observado en manos anteriores
+ *     (PerfilJugador) corrige lo típico: quien apuesta siempre deja de asustar.
+ *  2. **Se elige la jugada por lo que se espera ganar** (pasar, igualar o varios
+ *     tamaños de subida), simulando la mano contra esas cartas y estimando quién
+ *     seguiría. Jugarse la pila cuesta un poco, en proporción a lo arriesgado.
+ *  3. **Todo importe sale de los límites reales de la partida** (calcularLimitesRaise).
  *
- * La dificultad no es "más cálculo": es un conjunto de rasgos (cuánto lee la
- * apuesta, cuánto paga de más, cuánto farolea, cuánto se le nota...). FACIL es
- * explotable a propósito; EXPERTO mezcla y se adapta al rival.
+ * La dificultad son rasgos (cuánto lee, cuánto se equivoca, cuánto farolea); el
+ * carácter (Comportamiento), un estilo fijo por bot que no lo hace mejor ni peor.
  */
 #pragma once
 
@@ -32,8 +26,9 @@
 #include "Carta.hpp"
 #include "GameTypes.hpp"
 
-/// Estilos de juego que un Bot puede adoptar en cualquier momento.
-enum class Comportamiento { SEGURO, EQUILIBRADO, AGRESIVO };
+/// Carácter de un Bot, fijo toda la partida. Se guarda como número en las partidas
+/// guardadas: los nuevos van al final.
+enum class Comportamiento { SEGURO, EQUILIBRADO, AGRESIVO, PAGADOR, TRAMPOSO };
 
 /// Todo lo que el Bot aporta a una decisión además del estado de la mesa.
 struct ContextoBot {
@@ -41,7 +36,7 @@ struct ContextoBot {
   Comportamiento nivel = Comportamiento::EQUILIBRADO;
   int numRaisesMiosEnRonda = 0;       ///< Subidas propias en la calle actual (tope).
   bool fuiAgresorPreflop = false;     ///< Subí antes del flop (para la apuesta de continuación).
-  const std::map<std::string, PerfilJugador>* perfiles = nullptr;  ///< Solo EXPERTO.
+  const std::map<std::string, PerfilJugador>* perfiles = nullptr;  ///< Rivales observados; FACIL no los usa.
 };
 
 /// Resultado numérico "duro" que el motor ya calcula para decidir, expuesto

@@ -10,15 +10,13 @@ import QtQuick
 import QtQuick.Controls
 import PokerQuickMobile
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     padding: 18 * Tema.escala
-    onOpened: EstadoOverlays.popupActivo = popup
-    onClosed: if (EstadoOverlays.popupActivo === popup) EstadoOverlays.popupActivo = null
 
     signal elegido(string codigo, string palo)
 
@@ -39,12 +37,6 @@ Popup {
         popup.open();
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
         spacing: 14 * Tema.escala
@@ -53,14 +45,15 @@ Popup {
             text: popup.nombre
             color: Tema.colorTexto
             font.family: Tema.fuenteElegante
-            font.pixelSize: 17 * Tema.escala
+            font.pixelSize: 22 * Tema.escala
+            font.bold: true
         }
         Text {
             width: fila.width
             wrapMode: Text.WordWrap
             text: Idioma.t("popup_palo_descripcion")
             color: Tema.colorTextoTenue
-            font.pixelSize: 11 * Tema.escala
+            font.pixelSize: 15 * Tema.escala
         }
 
         Row {
@@ -100,7 +93,7 @@ Popup {
                             text: Idioma.t("palo_" + opcion.modelData)
                             color: opcion.marcada ? Tema.colorAccent : Tema.colorTexto
                             font.bold: opcion.marcada
-                            font.pixelSize: 12 * Tema.escala
+                            font.pixelSize: 14 * Tema.escala
                         }
                     }
                     MouseArea {
@@ -117,11 +110,10 @@ Popup {
 
             BotonContorno {
                 text: Idioma.t("boton_cancelar")
-                colorBorde: Tema.colorBorde
                 onClicked: popup.close()
             }
             BotonRelleno {
-                text: Idioma.t("boton_equipar")
+                text: Idioma.t("tienda_ponerlo")
                 onClicked: {
                     popup.elegido(popup.codigo, popup.palo);
                     popup.close();

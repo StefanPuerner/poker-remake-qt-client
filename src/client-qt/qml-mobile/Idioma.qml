@@ -44,6 +44,19 @@ QtObject {
         if (!entrada) return clave;
         return entrada[idioma.actual] || entrada.es || clave;
     }
+    // Cantidades con separador de miles: "1.240" (es, de) o "1,240" (en). Siempre
+    // con esto en fichas y Tréboles: "12400" de un vistazo se confunde con "1240".
+    function num(n) {
+        var v = Math.round(Number(n) || 0);
+        // A mano y no con una expresión regular: la de "cada tres cifras" pone el
+        // separador DOS veces en Qt 6.7 (la versión del APK): "4,,000".
+        var cifras = String(Math.abs(v)), s = "";
+        for (var i = 0; i < cifras.length; i++) {
+            if (i > 0 && (cifras.length - i) % 3 === 0) s += idioma.actual === "en" ? "," : ".";
+            s += cifras[i];
+        }
+        return v < 0 ? "-" + s : s;
+    }
     // Como t(), sustituyendo "{0}", "{1}"... por @p valores -- para textos
     // con una parte variable (un nombre, una cantidad).
     function tf(clave, valores) {
@@ -52,6 +65,67 @@ QtObject {
             s = s.replace("{" + i + "}", valores[i]);
         }
         return s;
+    }
+
+    // Qué está haciendo un amigo (ver NetworkClient::listarAmigos()). Un estado que no se
+    // conozca es de un servidor más nuevo: está en línea, que es lo que importa.
+    readonly property var clavesPresencia: ({
+        "EN_PARTIDA": "portada_amigo_jugando", "EN_RETO": "portada_amigo_reto",
+        "CON_BOTS": "portada_amigo_bots", "DESCONECTADO": "estado_desconectado", "": "estado_desconectado"
+    })
+    function presencia(estado) { return t(clavesPresencia[estado] || "portada_amigo_menu"); }
+    function enLinea(estado) { return estado !== "" && estado !== "DESCONECTADO"; }
+
+    // ── Textos del motor ─────────────────────────────────────────────────
+    // El motor (en local y en el servidor) nombra las jugadas y las acciones
+    // con textos fijos. Se traducen aquí, al pintar: así ni el protocolo ni los
+    // clientes ya instalados se enteran, y cambiar de idioma con la partida
+    // abierta retraduce también lo que ya estaba en el historial.
+    readonly property var clavesCombo: ({
+        "Carta Alta": "combo_carta_alta", "Pareja": "combo_pareja",
+        "Doble Pareja": "combo_doble_pareja", "Trio": "combo_trio",
+        "Escalera": "combo_escalera", "Color": "combo_color",
+        "Full House": "combo_full_house", "Poker": "combo_poker",
+        "Escalera Color": "combo_escalera_color", "Escalera Real": "combo_escalera_real",
+        // Antes del flop: qué tipo de mano de salida es (HandPredictor.cpp)
+        "Pocket pair": "combo_pre_pareja", "Suited connector": "combo_pre_conectadas_palo",
+        "Suited 1-gap": "combo_pre_hueco_palo", "Suited": "combo_pre_mismo_palo",
+        "Connectors": "combo_pre_conectadas", "Offsuit": "combo_pre_distinto_palo"
+    })
+    function combo(nombre) {
+        var clave = clavesCombo[nombre];
+        return clave ? t(clave) : nombre;  // "" u otro texto inesperado: tal cual
+    }
+
+    // "TS,5D" -> "10♠ 5♦"
+    function cartasLegibles(csv) {
+        var palos = { "S": "♠", "H": "♥", "D": "♦", "C": "♣" };
+        return csv.split(",").map(function(c) {
+            return c.slice(0, -1).replace("T", "10") + (palos[c.slice(-1)] || "");
+        }).join(" ");
+    }
+
+    // Una línea del historial de la partida, tal como la emiten NetworkClient y
+    // LocalGameObserver. Lo que no se reconozca se devuelve sin tocar.
+    function lineaHistorial(linea) {
+        var m;
+        if ((m = /^: (FOLD|CHECK|CALL|RAISE|ALL_IN)(?: (\d+))?$/.exec(linea)))
+            return tf("historial_" + m[1].toLowerCase(), [m[2] || ""]).replace(/\s+$/, "");
+        if ((m = /^: ((?:[2-9TJQKA][SHDC],?)+)  (.*)$/.exec(linea)))
+            return ": " + cartasLegibles(m[1]) + " · " + combo(m[2]);
+        if ((m = /^: \+(\d+)  \((.*)\)$/.exec(linea)))
+            return ": +" + m[1] + " · " + combo(m[2]);
+        if ((m = /^: ciega (pequeña|grande) \((\d+)\)$/.exec(linea)))
+            return tf(m[1] === "grande" ? "historial_ciega_grande" : "historial_ciega_pequena", [m[2]]);
+        if ((m = /^── Mano (\d+) · Ciega (\d+)\/(\d+) ──$/.exec(linea)))
+            return tf("historial_mano", [m[1], m[2], m[3]]);
+        if ((m = /^── Bote principal \((\d+)\)$/.exec(linea)))
+            return tf("historial_bote", [m[1]]);
+        if ((m = /^── Side pot (\d+) \((\d+)\)$/.exec(linea)))
+            return tf("historial_bote_secundario", [m[1], m[2]]);
+        if ((m = /^☠ (.*) se ha quedado sin fichas$/.exec(linea)))
+            return tf("historial_sin_fichas", [m[1].split(",").join(", ")]);
+        return linea;
     }
 
     readonly property var textos: ({
@@ -94,6 +168,228 @@ QtObject {
         // ── Login / Registro ────────────────────────────────────────────────
         "boton_entrar": { es: "Entrar", en: "Log in", de: "Anmelden" },
         "boton_entrando": { es: "Entrando…", en: "Logging in…", de: "Anmeldung läuft…" },
+        // ── Rediseño royal (docs/plan-interfaz-royal.md) ─────────────────────
+        "mesa_retirado": { es: "Retirado", en: "Folded", de: "Gepasst" },
+        "mesa_eliminado": { es: "Sin fichas", en: "Out of chips", de: "Ohne Chips" },
+        "mesa_te_toca": { es: "Te toca", en: "Your turn", de: "Du bist dran" },
+        "mesa_juega": { es: "Juega {0}", en: "{0} to act", de: "{0} ist dran" },
+        "mesa_tus_fichas": { es: "Tus fichas", en: "Your chips", de: "Deine Chips" },
+        "mesa_bote": { es: "Bote {0}", en: "Pot {0}", de: "Pot {0}" },
+        "mesa_mano_de": { es: "Mano {0} de {1}", en: "Hand {0} of {1}", de: "Hand {0} von {1}" },
+        "mesa_mano": { es: "Mano {0}", en: "Hand {0}", de: "Hand {0}" },
+        "mesa_ciegas": { es: "Ciegas {0}/{1}", en: "Blinds {0}/{1}", de: "Blinds {0}/{1}" },
+        "accion_igualar": { es: "Igualar {0}", en: "Call {0}", de: "Mitgehen {0}" },
+        "accion_subir_a": { es: "Subir a {0}", en: "Raise to {0}", de: "Erhöhen auf {0}" },
+        "accion_apostar": { es: "Apostar {0}", en: "Bet {0}", de: "Setzen {0}" },
+        "accion_todo": { es: "Todo {0}", en: "All-in {0}", de: "All-in {0}" },
+        "accion_confirmar_todo": { es: "¿Todo? Pulsa otra vez", en: "All-in? Tap again", de: "All-in? Nochmal" },
+        "ficha_medio": { es: "½", en: "½", de: "½" },
+        "ficha_tres_cuartos": { es: "¾", en: "¾", de: "¾" },
+        "ficha_bote": { es: "Bote", en: "Pot", de: "Pot" },
+        "ficha_todo": { es: "Todo", en: "All", de: "Alles" },
+        "voz_medio": { es: "Media apuesta del bote", en: "Half the pot", de: "Halber Pot" },
+        "voz_tres_cuartos": { es: "Tres cuartos del bote", en: "Three quarters of the pot", de: "Dreiviertel des Pots" },
+        "voz_bote": { es: "El bote entero", en: "The whole pot", de: "Der ganze Pot" },
+        "voz_todo": { es: "Todas tus fichas", en: "All your chips", de: "Alle deine Chips" },
+        "previa_pasar_retirar": { es: "Pasar o retirarme", en: "Check or fold", de: "Schieben oder passen" },
+        "previa_pasar": { es: "Pasar", en: "Check", de: "Schieben" },
+        "previa_igualar": { es: "Igualar lo que sea", en: "Call any", de: "Alles mitgehen" },
+        "fin_siguiente_mano": { es: "Siguiente mano", en: "Next hand", de: "Nächste Hand" },
+        "fin_esperando": { es: "Esperando al resto", en: "Waiting for others", de: "Warten auf andere" },
+        "fin_abandonar": { es: "Abandonar", en: "Leave", de: "Verlassen" },
+        "fin_guardar": { es: "Guardar y salir", en: "Save and exit", de: "Speichern und raus" },
+        "fin_ensenar": { es: "Enseñar cartas", en: "Show cards", de: "Karten zeigen" },
+        "tab_jugada": { es: "Jugada", en: "Hand", de: "Blatt" },
+        "jugada_tienes": { es: "Tienes", en: "You have", de: "Du hast" },
+        "jugada_probable": { es: "Lo más probable", en: "Most likely", de: "Am wahrscheinlichsten" },
+        "jugada_maxima": { es: "Lo máximo", en: "Best possible", de: "Maximum" },
+        "jugada_igualar_cuesta": { es: "Igualar cuesta", en: "Calling costs", de: "Mitgehen kostet" },
+        "jugada_para_ganar": { es: "{0} para ganar {1}", en: "{0} to win {1}", de: "{0} um {1} zu gewinnen" },
+        "jugada_necesitas": { es: "Compensa si ganas", en: "Worth it if you win", de: "Lohnt sich bei" },
+        "jugada_una_de": { es: "1 de cada {0} veces", en: "1 in {0} times", de: "1 von {0} Mal" },
+        "menu_partida": { es: "Partida", en: "Game", de: "Spiel" },
+        "menu_ayuda": { es: "Ranking de manos", en: "Hand rankings", de: "Blattwerte" },
+        "menu_ocultar_cartas": { es: "Ocultar mis cartas", en: "Hide my cards", de: "Karten verdecken" },
+        "menu_ver_cartas": { es: "Ver mis cartas", en: "Show my cards", de: "Karten zeigen" },
+        "menu_ajustes": { es: "Ajustes", en: "Settings", de: "Einstellungen" },
+        "panel_abrir": { es: "Historial y chat", en: "History and chat", de: "Verlauf und Chat" },
+        "cerrar": { es: "Cerrar", en: "Close", de: "Schließen" },
+        "chat_vacio": { es: "Todavía nadie ha escrito", en: "No messages yet", de: "Noch keine Nachrichten" },
+        "portada_seguir": { es: "Seguir", en: "Resume", de: "Weiter" },
+        "portada_seguir_detalle": { es: "{0} humanos y {1} bots", en: "{0} players and {1} bots", de: "{0} Spieler und {1} Bots" },
+        "portada_bots": { es: "Con bots", en: "With bots", de: "Mit Bots" },
+        "portada_bots_detalle": { es: "Tú solo, a tu ritmo", en: "On your own, at your pace", de: "Allein, in deinem Tempo" },
+        "portada_salas": { es: "Salas", en: "Rooms", de: "Räume" },
+        "portada_salas_ninguna": { es: "Ninguna abierta ahora", en: "None open right now", de: "Gerade keine offen" },
+        "portada_salas_una": { es: "1 mesa con sitio", en: "1 table with seats", de: "1 Tisch mit Platz" },
+        "portada_salas_varias": { es: "{0} mesas con sitio", en: "{0} tables with seats", de: "{0} Tische mit Platz" },
+        "portada_tu_mesa": { es: "Tu mesa", en: "Your table", de: "Dein Tisch" },
+        "portada_tu_mesa_detalle": { es: "Crea una e invita", en: "Create one and invite", de: "Erstellen und einladen" },
+        "portada_retos": { es: "Retos", en: "Challenges", de: "Herausforderungen" },
+        "portada_retos_detalle": { es: "Escalera, diario y racha", en: "Ladder, daily and streak", de: "Leiter, täglich, Serie" },
+        "portada_ranking": { es: "Ranking", en: "Ranking", de: "Rangliste" },
+        "portada_tienda": { es: "Tienda", en: "Shop", de: "Shop" },
+        "portada_amigos": { es: "Amigos", en: "Friends", de: "Freunde" },
+        "portada_logros": { es: "Logros", en: "Achievements", de: "Erfolge" },
+        "portada_perfil": { es: "Tu perfil", en: "Your profile", de: "Dein Profil" },
+        "portada_nivel": { es: "Nivel {0}", en: "Level {0}", de: "Stufe {0}" },
+        "portada_invitado": { es: "Invitado", en: "Guest", de: "Gast" },
+        "portada_crear_cuenta": { es: "Crea tu cuenta", en: "Create an account", de: "Konto erstellen" },
+        "portada_amigos_linea": { es: "Amigos en línea", en: "Friends online", de: "Freunde online" },
+        "portada_sin_amigos": { es: "Nadie por ahora", en: "Nobody right now", de: "Gerade niemand" },
+        "portada_porque_cuenta": { es: "Con cuenta guardas nivel, Tréboles y amigos", en: "An account keeps your level, Clovers and friends", de: "Ein Konto speichert Stufe, Kleeblätter und Freunde" },
+        "portada_amigo_jugando": { es: "En una mesa", en: "At a table", de: "An einem Tisch" },
+        "portada_amigo_menu": { es: "En el menú", en: "In the menu", de: "Im Menü" },
+        "portada_amigo_reto": { es: "En un reto", en: "In a challenge", de: "Herausforderung" },
+        "portada_amigo_bots": { es: "Contra bots", en: "Against bots", de: "Gegen Bots" },
+        "tirar_actualizando": { es: "Actualizando", en: "Refreshing", de: "Wird aktualisiert" },
+        "tirar_suelta": { es: "Suelta para actualizar", en: "Release to refresh", de: "Loslassen zum Aktualisieren" },
+        "tirar_desliza": { es: "Desliza para actualizar", en: "Pull to refresh", de: "Ziehen zum Aktualisieren" },
+        "boton_volver_portada": { es: "Volver al inicio", en: "Back to home", de: "Zur Startseite" },
+        "inicio_version_nueva": { es: "hay una nueva: v{0}", en: "new version: v{0}", de: "neue Version: v{0}" },
+        "retos_hoy": { es: "El reto de hoy", en: "Today's challenge", de: "Heutige Herausforderung" },
+        "retos_manana": { es: "Mañana: {0}", en: "Tomorrow: {0}", de: "Morgen: {0}" },
+        "retos_hecho_manana": { es: "Hecho por hoy. Mañana: {0}", en: "Done for today. Tomorrow: {0}", de: "Für heute erledigt. Morgen: {0}" },
+        "retos_repetir": { es: "Repetir", en: "Replay", de: "Nochmal" },
+        "cuenta_foto": { es: "Cambiar foto", en: "Change photo", de: "Foto ändern" },
+        "cuenta_datos": { es: "Nombre y acceso", en: "Name and login", de: "Name und Zugang" },
+        "acceso_nombre": { es: "Nombre", en: "Name", de: "Name" },
+        "acceso_codigo": { es: "Código", en: "Code", de: "Code" },
+        "acceso_nota_nombre": { es: "Es como te ven los demás y con lo que inicias sesión.", en: "It's how others see you and what you log in with.", de: "So sehen dich die anderen, und damit meldest du dich an." },
+        "acceso_nota_clave": { es: "Al cambiarla se cierra la sesión en tus otros dispositivos.", en: "Changing it logs you out on your other devices.", de: "Beim Ändern wirst du auf deinen anderen Geräten abgemeldet." },
+        "acceso_nota_sin_codigo": { es: "Aún no tienes código de recuperación: es lo que te deja volver a entrar si olvidas la contraseña.", en: "You don't have a recovery code yet: it lets you back in if you forget your password.", de: "Du hast noch keinen Wiederherstellungscode: Damit kommst du wieder rein, wenn du dein Passwort vergisst." },
+        "acceso_nota_codigo": { es: "Tienes uno del {0}. Si lo has perdido, crea otro: el anterior dejará de valer.", en: "You have one from {0}. If you lost it, create another: the old one will stop working.", de: "Du hast einen vom {0}. Falls verloren, erstelle einen neuen: Der alte gilt dann nicht mehr." },
+        "acceso_nombre_hecho": { es: "Nombre cambiado.", en: "Name changed.", de: "Name geändert." },
+        "acceso_clave_hecho": { es: "Contraseña cambiada.", en: "Password changed.", de: "Passwort geändert." },
+        "boton_crear_codigo": { es: "Crear código", en: "Create code", de: "Code erstellen" },
+        "boton_crear_otro_codigo": { es: "Crear otro código", en: "Create another code", de: "Neuen Code erstellen" },
+        "codigo_recuperacion": { es: "Código de recuperación", en: "Recovery code", de: "Wiederherstellungscode" },
+        "titulo_codigo": { es: "Tu código de recuperación", en: "Your recovery code", de: "Dein Wiederherstellungscode" },
+        "codigo_explicacion": { es: "Con él vuelves a entrar si olvidas la contraseña. Guárdalo fuera del juego: no se vuelve a enseñar.", en: "It lets you back in if you forget your password. Keep it outside the game: it won't be shown again.", de: "Damit kommst du wieder rein, wenn du dein Passwort vergisst. Bewahre ihn außerhalb des Spiels auf: Er wird nicht noch einmal angezeigt." },
+        "boton_codigo_guardado": { es: "Ya lo he guardado", en: "I've saved it", de: "Ich habe ihn gespeichert" },
+        "boton_guardar_imagen": { es: "Guardar imagen", en: "Save image", de: "Bild speichern" },
+        "texto_imagen_guardada": { es: "Guardada", en: "Saved", de: "Gespeichert" },
+        "error_guardar_imagen": { es: "No se ha podido guardar: haz una captura.", en: "Couldn't save it: take a screenshot.", de: "Speichern nicht möglich: Mach einen Screenshot." },
+        "titulo_recuperar": { es: "Recuperar tu cuenta", en: "Recover your account", de: "Konto wiederherstellen" },
+        "recuperar_ayuda": { es: "El código es el que guardaste al crear la cuenta. Si no lo tienes, pide uno a quien lleva el servidor.", en: "Use the code you saved when you created the account. If you don't have it, ask whoever runs the server for one.", de: "Den Code hast du beim Erstellen des Kontos bekommen. Verloren? Frag den Serverbetreiber." },
+        "boton_recuperar": { es: "Cambiar contraseña y entrar", en: "Change password and log in", de: "Passwort ändern und anmelden" },
+        "enlace_olvide_clave": { es: "Olvidé la contraseña", en: "Forgot password", de: "Passwort vergessen" },
+        "enlace_volver_a_entrar": { es: "Volver a iniciar sesión", en: "Back to log in", de: "Zurück zur Anmeldung" },
+        "error_falta_codigo": { es: "Escribe tu código de recuperación.", en: "Enter your recovery code.", de: "Gib deinen Wiederherstellungscode ein." },
+        "error_falta_password_nueva": { es: "Escribe la contraseña nueva.", en: "Enter the new password.", de: "Gib das neue Passwort ein." },
+        "error_recuperar_incorrecto": { es: "El usuario o el código no coinciden. Tras varios fallos, espera un minuto.", en: "The username or code is incorrect. After several failed tries, wait a minute.", de: "Benutzername oder Code ist falsch. Warte nach mehreren Fehlversuchen eine Minute." },
+        "admin_jugador": { es: "Un jugador", en: "A player", de: "Ein Spieler" },
+        "admin_servidor": { es: "Servidor", en: "Server", de: "Server" },
+        "admin_dar_codigo": { es: "Darle un código para entrar", en: "Give a login code", de: "Zugangscode geben" },
+        "admin_codigo_dado": { es: "Pásaselo a {0}: vale una sola vez y caduca en 24 horas.", en: "Pass it on to {0}: it works once and expires in 24 hours.", de: "Gib ihn an {0} weiter: Er gilt einmal und läuft nach 24 Stunden ab." },
+        "admin_falta_usuario": { es: "Escribe el nombre del jugador.", en: "Enter the player's name.", de: "Gib den Spielernamen ein." },
+        "cuenta_numeros": { es: "Tus números", en: "Your numbers", de: "Deine Zahlen" },
+        "cuenta_marcos": { es: "Marcos", en: "Frames", de: "Rahmen" },
+        "cuenta_una_victoria": { es: "1 victoria", en: "1 win", de: "1 Sieg" },
+        "cuenta_victorias": { es: "{0} victorias", en: "{0} wins", de: "{0} Siege" },
+        "cuenta_faltan_victorias": { es: "Te faltan {0} victorias para el marco: {1}", en: "{0} more wins for the next frame: {1}", de: "Noch {0} Siege bis zum Rahmen: {1}" },
+        "cuenta_racha_mejor": { es: "Racha (mejor: {0})", en: "Streak (best: {0})", de: "Serie (beste: {0})" },
+        "cuenta_reclamar_xp": { es: "+{0} XP", en: "+{0} XP", de: "+{0} XP" },
+        "ranking_victorias": { es: "Victorias", en: "Wins", de: "Siege" },
+        "ranking_ratio": { es: "Ratio", en: "Ratio", de: "Quote" },
+        "ranking_de_partidas": { es: "{0} de {1} partidas", en: "{0} of {1} games", de: "{0} von {1} Partien" },
+        "podio_libre": { es: "Libre", en: "Open", de: "Frei" },
+        "ranking_solo_podio": { es: "De momento solo hay podio. Juega una partida oficial para entrar.", en: "Only the podium so far. Play a ranked game to get in.", de: "Bisher nur das Podium. Spiel eine gewertete Partie, um dabei zu sein." },
+        "amigos_anadir": { es: "Añadir", en: "Add", de: "Hinzufügen" },
+        "amigos_ninguno": { es: "Aún no tienes amigos aquí. Búscalos por su nombre o añade a gente de tus últimas mesas.", en: "No friends here yet. Look them up by name or add someone you just played with.", de: "Noch keine Freunde hier. Such sie per Name oder füg jemanden vom letzten Tisch hinzu." },
+        "amigos_encontrados": { es: "Encontrados", en: "Found", de: "Gefunden" },
+        "amigos_recientes": { es: "Con quienes has jugado", en: "People you've played with", de: "Mit denen du gespielt hast" },
+        "amigos_no_encontrado": { es: "No hay nadie con ese nombre.", en: "Nobody by that name.", de: "Niemand mit diesem Namen." },
+        "amigos_sin_recientes": { es: "Escribe un nombre arriba. Aquí saldrá también la gente de tus últimas mesas.", en: "Type a name above. People from your last tables will show up here too.", de: "Gib oben einen Namen ein. Hier erscheinen auch die Leute von deinen letzten Tischen." },
+        "ajustes_titulo": { es: "Ajustes", en: "Settings", de: "Einstellungen" },
+        "ajustes_tema": { es: "Color", en: "Color", de: "Farbe" },
+        "ajustes_mesa": { es: "En la mesa", en: "At the table", de: "Am Tisch" },
+        "ajustes_esta_mesa": { es: "Esta mesa", en: "This table", de: "Dieser Tisch" },
+        "ajustes_animaciones": { es: "Animaciones", en: "Animations", de: "Animationen" },
+        "animaciones_ninguna": { es: "Ninguna", en: "None", de: "Keine" },
+        "ajustes_version": { es: "Versión", en: "Version", de: "Version" },
+        "sonidos_titulo": { es: "Sonidos", en: "Sounds", de: "Töne" },
+        "chuleta_titulo": { es: "Qué mano gana a cuál", en: "Which hand beats which", de: "Welche Hand gewinnt" },
+        "sala_hay_sitio": { es: "Hay {0} de {1} sentados. Queda sitio.", en: "{0} of {1} seated. There's room.", de: "{0} von {1} sitzen schon. Es ist noch Platz." },
+        "sala_completa": { es: "Mesa completa: {0} de {1}. Puedes mirar la partida.", en: "Table full: {0} of {1}. You can watch the game.", de: "Tisch voll: {0} von {1}. Du kannst zuschauen." },
+        "reconexion_quedan": { es: "Te guardamos el sitio {0} s más.", en: "We'll hold your seat for {0} s more.", de: "Wir halten deinen Platz noch {0} s frei." },
+        "lobby_codigo": { es: "Código {0}", en: "Code {0}", de: "Code {0}" },
+        "lobby_sentados": { es: "{0} de {1} en la mesa", en: "{0} of {1} at the table", de: "{0} von {1} am Tisch" },
+        "lobby_pista_anfitrion": { es: "Empieza sola al llenarse, o cuando tú quieras.", en: "It starts when full, or whenever you like.", de: "Startet, wenn alle da sind, oder wann du willst." },
+        "lobby_pista": { es: "Empieza cuando se llene o cuando quiera el anfitrión.", en: "It starts when full or when the host says so.", de: "Startet, wenn alle da sind oder der Gastgeber beginnt." },
+        "lobby_preparando": { es: "Preparando la mesa", en: "Setting up the table", de: "Der Tisch wird vorbereitet" },
+        "lobby_libre": { es: "Libre", en: "Free", de: "Frei" },
+        "fin_gana": { es: "Gana la partida", en: "Wins the game", de: "Gewinnt die Partie" },
+        "fin_has_ganado": { es: "¡Has ganado!", en: "You won!", de: "Gewonnen!" },
+        "fin_manos": { es: "{0} manos jugadas", en: "{0} hands played", de: "{0} Hände gespielt" },
+        "fin_hasta_el_final": { es: "Hasta el final", en: "To the end", de: "Bis zum Schluss" },
+        "fin_fuera_en": { es: "Fuera en la mano {0}", en: "Out on hand {0}", de: "Raus in Hand {0}" },
+        "fin_mejor_mano": { es: "Mejor mano: {0}, de {1}", en: "Best hand: {0}, by {1}", de: "Beste Hand: {0}, von {1}" },
+        "cuenta_numeros_suyos": { es: "Sus números", en: "Their numbers", de: "Zahlen" },
+        "perfil_logros": { es: "{0} de {1} logros", en: "{0} of {1} achievements", de: "{0} von {1} Erfolgen" },
+        "boton_funcionalidades_admin": {
+            es: "Funcionalidades Admin", en: "Admin tools", de: "Admin-Funktionen"
+        },
+        "titulo_funcionalidades_admin": {
+            es: "Funcionalidades Admin", en: "Admin tools", de: "Admin-Funktionen"
+        },
+        "ayuda_codigos_marco": {
+            es: "Marcos: marco_hierro, marco_bronce, marco_plata, marco_oro, marco_platino.",
+            en: "Frames: marco_hierro, marco_bronce, marco_plata, marco_oro, marco_platino.",
+            de: "Rahmen: marco_hierro, marco_bronce, marco_plata, marco_oro, marco_platino."
+        },
+        "boton_eliminar_cuentas_prueba": {
+            es: "Eliminar cuentas de prueba (admin)", en: "Delete test accounts (admin)",
+            de: "Testkonten löschen (Admin)"
+        },
+        "texto_eliminando_cuentas_prueba": {
+            es: "Eliminando...", en: "Deleting...", de: "Lösche..."
+        },
+        "texto_pantalla_completa": {
+            es: "Pantalla completa ({0})", en: "Full screen ({0})", de: "Vollbild ({0})"
+        },
+        "error_marco_codigo_invalido": {
+            es: "Ese marco no existe (usa hierro, bronce, plata, oro o platino).",
+            en: "That frame doesn't exist (use hierro, bronce, plata, oro or platino).",
+            de: "Diesen Rahmen gibt es nicht (nutze hierro, bronce, plata, oro oder platino)."
+        },
+        "error_admin_no_habia_cuentas_prueba": {
+            es: "No había ninguna cuenta de prueba que eliminar.",
+            en: "There were no test accounts to delete.",
+            de: "Es gab keine Testkonten zum Löschen."
+        },
+        "boton_pantalla_completa": { es: "Pantalla completa", en: "Full screen", de: "Vollbild" },
+        "ajustes_ventana": { es: "Ventana", en: "Window", de: "Fenster" },
+        "atajos_mesa": { es: "Teclas: F retirarse, C igualar o pasar, R subir, 1 a 4 las fichas, Espacio siguiente mano.", en: "Keys: F fold, C call or check, R raise, 1 to 4 the chips, Space next hand.", de: "Tasten: F passen, C mitgehen oder schieben, R erhöhen, 1 bis 4 die Chips, Leertaste nächste Hand." },
+        "portada_racha": { es: "Día {0} seguido", en: "Day {0} in a row", de: "Tag {0} in Folge" },
+        "portada_recoger": { es: "Recoger {0}", en: "Collect {0}", de: "Abholen {0}" },
+        "portada_recogido": { es: "Vuelve mañana", en: "Come back tomorrow", de: "Bis morgen" },
+        "portada_reto_hoy": { es: "Reto de hoy: {0}", en: "Today's challenge: {0}", de: "Heute: {0}" },
+        "portada_jugar": { es: "Jugar", en: "Play", de: "Spielen" },
+        "portada_reclamar": { es: "Reclamar", en: "Claim", de: "Abholen" },
+        "salas_elige": { es: "Elige mesa", en: "Pick a table", de: "Tisch wählen" },
+        "salas_llena": { es: "Llena", en: "Full", de: "Voll" },
+        "salas_queda_uno": { es: "Queda 1 sitio", en: "1 seat left", de: "1 Platz frei" },
+        "salas_quedan": { es: "Quedan {0} sitios", en: "{0} seats left", de: "{0} Plätze frei" },
+        "salas_crear": { es: "Crear mesa", en: "Create table", de: "Tisch erstellen" },
+        "salas_codigo": { es: "Tengo un código", en: "I have a code", de: "Ich habe einen Code" },
+        "salas_guardadas": { es: "Guardadas", en: "Saved", de: "Gespeichert" },
+        "tienda_lo_mio": { es: "En propiedad", en: "Owned", de: "Im Besitz" },
+        "tienda_logro": { es: "Logro", en: "Achievement", de: "Erfolg" },
+        "tienda_sin_resultados": { es: "Nada con ese nombre", en: "Nothing by that name", de: "Nichts unter diesem Namen" },
+        "tienda_otra_carta": { es: "Cambiar carta", en: "Change card", de: "Karte wechseln" },
+        "tienda_elegir_carta": { es: "Elegir carta", en: "Choose card", de: "Karte wählen" },
+        "tienda_puesto": { es: "Equipado", en: "Equipped", de: "Ausgerüstet" },
+        "tienda_tuyo": { es: "Obtenido", en: "Owned", de: "Vorhanden" },
+        "tienda_ponerlo": { es: "Equipar", en: "Equip", de: "Ausrüsten" },
+        "tienda_quitarlo": { es: "Desequipar", en: "Unequip", de: "Ablegen" },
+        "tienda_comprar_por": { es: "Comprar por {0}", en: "Buy for {0}", de: "Kaufen für {0}" },
+        "tienda_desde_nivel": { es: "Se desbloquea en el nivel {0}", en: "Unlocks at level {0}", de: "Ab Stufe {0}" },
+        "tienda_te_faltan": { es: "Te faltan {0} Tréboles", en: "You need {0} more Clovers", de: "Dir fehlen {0} Kleeblätter" },
+        "tienda_ya_tuyo": { es: "Ya lo tienes", en: "You already own it", de: "Bereits in deinem Besitz" },
+        "tienda_asi_mesa": { es: "Así se verá en tu mesa", en: "How it looks on your table", de: "So sieht dein Tisch aus" },
+        "tienda_asi_tu": { es: "Así te verán los demás", en: "How others will see you", de: "So sehen dich andere" },
+
         "boton_volver": { es: "Volver", en: "Back", de: "Zurück" },
         "placeholder_usuario": { es: "Usuario", en: "Username", de: "Benutzername" },
         "placeholder_usuario_min3": {
@@ -106,10 +402,6 @@ QtObject {
         },
         "placeholder_password_repetir": {
             es: "Repite la contraseña", en: "Repeat the password", de: "Passwort wiederholen"
-        },
-        "enlace_crear_cuenta": {
-            es: "¿No tienes cuenta? Crear una", en: "Don't have an account? Create one",
-            de: "Kein Konto? Eins erstellen"
         },
         "enlace_iniciar_sesion": {
             es: "¿Ya tienes cuenta? Iniciar sesión", en: "Already have an account? Log in",
@@ -201,7 +493,7 @@ QtObject {
         },
         "orden_victorias": { es: "victorias", en: "wins", de: "Siege" },
         "orden_ratio": { es: "ratio", en: "ratio", de: "Quote" },
-        "orden_elo": { es: "Elo", en: "Elo", de: "Elo" },
+        "orden_elo": { es: "Temporada", en: "Season", de: "Saison" },
         "popup_ranking_titulo": {
             es: "¿Cuándo cuenta una partida?", en: "When does a game count?",
             de: "Wann zählt eine Partie?"
@@ -222,9 +514,9 @@ QtObject {
             de: "Um in dieser Rangliste zu erscheinen, sind außerdem mindestens 5 zählende gespielte Partien nötig."
         },
         "popup_ranking_texto4": {
-            es: "Elo (pestaña por defecto) mide habilidad, no dedicación: +10 al ganar una partida oficial, −3 al perderla, sin ajustar por el nivel del rival. \"Más victorias\" y \"ratio\" son históricos y nunca se resetean; Elo sí -- se reinicia con cada temporada nueva.",
-            en: "Elo (default tab) measures skill, not dedication: +10 for winning an official game, −3 for losing it, without adjusting for the opponent's level. \"Most wins\" and \"ratio\" are historical and never reset; Elo does -- it resets every new season.",
-            de: "Elo (Standard-Tab) misst Können, nicht Fleiß: +10 beim Gewinnen einer offiziellen Partie, −3 beim Verlieren, ohne Anpassung an das Niveau des Gegners. \"Meiste Siege\" und \"Quote\" sind historisch und werden nie zurückgesetzt; Elo hingegen schon -- mit jeder neuen Saison."
+            es: "\"Victorias\" y \"Ratio\" son de siempre y no se reinician. La pestaña Temporada va por puntos: todos empiezan cada temporada con 1.000 y suben o bajan según a quién superas en cada partida oficial. En \"Cómo se gana\" está todo explicado.",
+            en: "\"Wins\" and \"Ratio\" are all-time and never reset. The Season tab goes by points: everyone starts each season with 1,000 and moves up or down depending on who you finish ahead of in each ranked game. \"How to win\" explains it all.",
+            de: "\"Siege\" und \"Quote\" gelten für immer und werden nie zurückgesetzt. Der Reiter Saison geht nach Punkten: Alle beginnen jede Saison mit 1.000 und steigen oder fallen, je nachdem, wen sie in jeder gewerteten Partie hinter sich lassen. Unter \"So gewinnst du\" steht alles erklärt."
         },
         "tab_mas_victorias": { es: "Más victorias", en: "Most wins", de: "Meiste Siege" },
         "tab_mejor_ratio": { es: "Mejor ratio", en: "Best ratio", de: "Beste Quote" },
@@ -238,7 +530,7 @@ QtObject {
         "header_ganadas": { es: "GANADAS", en: "WINS", de: "SIEGE" },
         "header_partidas": { es: "PARTIDAS", en: "GAMES", de: "PARTIEN" },
         "header_ratio": { es: "RATIO", en: "RATIO", de: "QUOTE" },
-        "podio_stat_elo": { es: "{0} Elo", en: "{0} Elo", de: "{0} Elo" },
+        "podio_stat_elo": { es: "{0} puntos", en: "{0} points", de: "{0} Punkte" },
         "podio_stat_ratio": {
             es: "{0}% de ratio", en: "{0}% ratio", de: "{0}% Quote"
         },
@@ -269,6 +561,15 @@ QtObject {
             es: "Sección experimental: los retos, recompensas y reglas de esta escalera pueden cambiar bastante antes de la versión final.",
             en: "Experimental section: this ladder's challenges, rewards and rules may change a lot before the final version.",
             de: "Experimenteller Bereich: Herausforderungen, Belohnungen und Regeln dieser Leiter können sich vor der finalen Version noch stark ändern."
+        },
+        // Solo sale en un build SIN hilos (hoy: el kit wasm_singlethread, que ya no
+        // es el de producción -- ver docs/plan-cliente-web.md). El motor local corre
+        // en un std::thread, así que sin hilos los retos no se pueden JUGAR; reclamar
+        // sí, que eso va contra el servidor. Lo gobierna `soportaLocal`.
+        "retos_solo_en_la_app": {
+            es: "En la versión web no se pueden jugar los retos: necesitan el motor local. Sí puedes reclamar aquí lo que tengas pendiente, o jugarlos en la aplicación.",
+            en: "Challenges can't be played in the web version: they need the local engine. You can still claim what you have pending here, or play them in the app.",
+            de: "In der Web-Version lassen sich die Herausforderungen nicht spielen: Sie brauchen die lokale Engine. Ausstehende Belohnungen kannst du hier trotzdem einlösen, oder sie in der App spielen."
         },
         "marca_completado": { es: "✓ Completado", en: "✓ Completed", de: "✓ Abgeschlossen" },
         // Reward row del rediseño de tarjetas (2026-09-16, "menos texto,
@@ -399,9 +700,9 @@ QtObject {
             de: "4 Bots, normaler Schwierigkeitsgrad, 15 Hände."
         },
         "racha_subtitulo": {
-            es: "Reclama cada día -- si fallas uno, vuelves al día 1.",
-            en: "Claim every day -- miss one and you're back to day 1.",
-            de: "Hol dir die Belohnung jeden Tag -- verpasst du einen, geht es bei Tag 1 wieder los."
+            es: "Reclama cada día: si fallas uno, vuelves al día 1.",
+            en: "Claim every day: miss one and you're back to day 1.",
+            de: "Hol dir die Belohnung jeden Tag: verpasst du einen, geht es bei Tag 1 wieder los."
         },
         "etiqueta_racha_dia": { es: "Día {0}", en: "Day {0}", de: "Tag {0}" },
         "boton_reclamar_hoy": { es: "Reclamar hoy", en: "Claim today", de: "Heute abholen" },
@@ -456,8 +757,6 @@ QtObject {
         },
         "prefijo_tu_dos_puntos": { es: "Tú: ", en: "You: ", de: "Du: " },
         "placeholder_toca_chatear": { es: "Toca para chatear", en: "Tap to chat", de: "Zum Chatten tippen" },
-        "estado_conectado": { es: "Conectado", en: "Online", de: "Online" },
-        "estado_en_partida": { es: "En partida", en: "In a game", de: "In einer Partie" },
         "estado_desconectado": { es: "Desconectado", en: "Offline", de: "Offline" },
         "chat_elige_conversacion": {
             es: "Elige una conversación de la lista", en: "Pick a conversation from the list",
@@ -604,7 +903,7 @@ QtObject {
         "stat_mayor_bote_ganado": { es: "Mayor bote ganado", en: "Biggest pot won", de: "Größter gewonnener Pot" },
         "stat_mejor_mano": { es: "Mejor mano", en: "Best hand", de: "Beste Hand" },
         "titulo_combinaciones_mostradas": {
-            es: "COMBINACIONES MOSTRADAS", en: "HANDS SHOWN", de: "GEZEIGTE HÄNDE"
+            es: "Combinaciones que has enseñado", en: "Hands you have shown", de: "Gezeigte Hände"
         },
         "combo_carta_alta": { es: "Carta alta", en: "High Card", de: "Höchste Karte" },
         "combo_pareja": { es: "Pareja", en: "Pair", de: "Ein Paar" },
@@ -616,6 +915,23 @@ QtObject {
         "combo_poker": { es: "Póker", en: "Four of a Kind", de: "Vierling" },
         "combo_escalera_color": { es: "Escalera de color", en: "Straight Flush", de: "Straight Flush" },
         "combo_escalera_real": { es: "Escalera real", en: "Royal Flush", de: "Royal Flush" },
+        "combo_pre_pareja": { es: "Pareja de mano", en: "Pocket pair", de: "Taschenpaar" },
+        "combo_pre_conectadas_palo": { es: "Conectadas del mismo palo", en: "Suited connectors", de: "Suited Connectors" },
+        "combo_pre_hueco_palo": { es: "Mismo palo, con hueco", en: "Suited one-gapper", de: "Suited mit Lücke" },
+        "combo_pre_mismo_palo": { es: "Mismo palo", en: "Suited", de: "Gleiche Farbe" },
+        "combo_pre_conectadas": { es: "Conectadas", en: "Connectors", de: "Connectors" },
+        "combo_pre_distinto_palo": { es: "Distinto palo", en: "Offsuit", de: "Verschiedene Farben" },
+        "historial_fold": { es: " se retira", en: " folds", de: " steigt aus" },
+        "historial_check": { es: " pasa", en: " checks", de: " schiebt" },
+        "historial_call": { es: " iguala {0}", en: " calls {0}", de: " geht mit {0} mit" },
+        "historial_raise": { es: " sube, pone {0}", en: " raises, puts in {0}", de: " erhöht, setzt {0}" },
+        "historial_all_in": { es: " va all-in {0}", en: " goes all-in {0}", de: " geht All-in {0}" },
+        "historial_ciega_pequena": { es: " pone la ciega pequeña ({0})", en: " posts the small blind ({0})", de: " setzt den Small Blind ({0})" },
+        "historial_ciega_grande": { es: " pone la ciega grande ({0})", en: " posts the big blind ({0})", de: " setzt den Big Blind ({0})" },
+        "historial_mano": { es: "Mano {0} · Ciega {1}/{2}", en: "Hand {0} · Blind {1}/{2}", de: "Hand {0} · Blind {1}/{2}" },
+        "historial_bote": { es: "Bote principal ({0})", en: "Main pot ({0})", de: "Hauptpot ({0})" },
+        "historial_bote_secundario": { es: "Bote secundario {0} ({1})", en: "Side pot {0} ({1})", de: "Side Pot {0} ({1})" },
+        "historial_sin_fichas": { es: "{0} se queda sin fichas", en: "{0} is out of chips", de: "{0} hat keine Chips mehr" },
         "vacio_partidas_oficiales": {
             es: "Todavía no tienes partidas oficiales registradas.",
             en: "You don't have any official games recorded yet.",
@@ -633,8 +949,8 @@ QtObject {
             es: "Contraseña actual", en: "Current password", de: "Aktuelles Passwort"
         },
         "placeholder_password_nueva": {
-            es: "Contraseña nueva (8+ caracteres)", en: "New password (8+ characters)",
-            de: "Neues Passwort (8+ Zeichen)"
+            es: "Contraseña nueva (mín. 8)", en: "New password (min. 8)",
+            de: "Neues Passwort (mind. 8)"
         },
         "error_falta_password_actual": {
             es: "Escribe tu contraseña actual.", en: "Enter your current password.",
@@ -652,15 +968,16 @@ QtObject {
         },
         "texto_exportando": { es: "Exportando...", en: "Exporting...", de: "Exportiere..." },
         "admin_titulo_conceder": {
-            es: "Conceder logro/objeto (admin)", en: "Grant achievement/item (admin)",
-            de: "Erfolg/Objekt gewähren (Admin)"
+            es: "Conceder marco/logro/objeto (admin)", en: "Grant frame/achievement/item (admin)",
+            de: "Rahmen/Erfolg/Objekt gewähren (Admin)"
         },
         "placeholder_username_destino": {
             es: "Username destino", en: "Target username", de: "Ziel-Benutzername"
         },
         "placeholder_codigo_logro_objeto": {
-            es: "Código (logro u objeto de tienda)", en: "Code (achievement or shop item)",
-            de: "Code (Erfolg oder Shop-Objekt)"
+            es: "Código (marco, logro u objeto de tienda)",
+            en: "Code (frame, achievement or shop item)",
+            de: "Code (Rahmen, Erfolg oder Shop-Objekt)"
         },
         "boton_conceder": { es: "Conceder", en: "Grant", de: "Gewähren" },
         "error_admin_rellena_campos": {
@@ -841,9 +1158,9 @@ QtObject {
 
         // ── Pantalla Partida (Mesa) ──────────────────────────────────────────
         "etiqueta_estado_mesa": {
-            es: "{0} · Mano {1} · Ciega {2}/{3} · Turno de {4}",
-            en: "{0} · Hand {1} · Blind {2}/{3} · {4}'s turn",
-            de: "{0} · Hand {1} · Blind {2}/{3} · {4} ist am Zug"
+            es: "{0} · Mano {1} · Ciega {2}/{3}",
+            en: "{0} · Hand {1} · Blind {2}/{3}",
+            de: "{0} · Hand {1} · Blind {2}/{3}"
         },
         "titulo_ranking_manos": { es: "Ranking de manos", en: "Hand ranking", de: "Handrangliste" },
         "etiqueta_combo_actual": { es: "ACTUAL", en: "CURRENT", de: "AKTUELL" },
@@ -939,6 +1256,7 @@ QtObject {
         },
         "boton_salir_sesion": { es: "Salir", en: "Exit", de: "Verlassen" },
         // PopupPerfilJugador.qml
+        "portada_cargando": { es: "Cargando…", en: "Loading…", de: "Wird geladen…" },
         "texto_cargando_perfil": { es: "Cargando perfil...", en: "Loading profile...", de: "Profil wird geladen..." },
         "texto_jugador_no_existe": {
             es: "Ese jugador ya no existe.", en: "That player no longer exists.",
@@ -1129,9 +1447,17 @@ QtObject {
 
         // ── Errores genéricos de red (NetworkClient.hpp) ────────────────────
         "error_conexion_timeout": {
-            es: "No se pudo conectar con el servidor. Inténtalo de nuevo.",
-            en: "Couldn't connect to the server. Please try again.",
-            de: "Verbindung zum Server fehlgeschlagen. Bitte versuche es erneut."
+            es: "El servidor no respondió a tiempo. Inténtalo de nuevo.",
+            en: "The server didn't answer in time. Please try again.",
+            de: "Der Server hat nicht rechtzeitig geantwortet. Bitte versuche es erneut."
+        },
+        // Distinto del de arriba a propósito (NetworkClient::FalloEfimero): este
+        // es "no hay red", que el jugador arregla mirando su conexión, no
+        // reintentando. Antes los dos casos daban el mismo mensaje.
+        "error_sin_red": {
+            es: "Sin conexión. Comprueba tu red e inténtalo de nuevo.",
+            en: "No connection. Check your network and try again.",
+            de: "Keine Verbindung. Prüfe dein Netzwerk und versuche es erneut."
         },
 
         // ── Torneos > Solitario: reclamarRecompensaReto (AccountManager.cpp) --
@@ -1297,9 +1623,9 @@ QtObject {
             de: "Du hast keine Administratorberechtigung."
         },
         "error_codigo_no_valido": {
-            es: "Ese código no es ni un logro ni un objeto de tienda.",
-            en: "That code is neither an achievement nor a shop item.",
-            de: "Dieser Code ist weder eine Errungenschaft noch ein Shop-Objekt."
+            es: "Ese código no es ni un marco, ni un logro, ni un objeto de tienda.",
+            en: "That code is neither a frame, an achievement, nor a shop item.",
+            de: "Dieser Code ist weder ein Rahmen, eine Errungenschaft noch ein Shop-Objekt."
         },
         "error_admin_fabricar_fallo": {
             es: "No se pudo crear ninguna cuenta de prueba.",
@@ -1698,7 +2024,6 @@ QtObject {
         "form_mezcla_proximamente": { es: "Mezcla local + IA en la misma mesa · próximamente", en: "Mixed local + AI at one table · coming soon", de: "Mischung aus lokal + KI am selben Tisch · demnächst" },
         "form_temporizador": { es: "Temporizador entre manos", en: "Hand timer", de: "Zeitlimit zwischen Händen" },
         "form_paso_de": { es: "Paso {0} de {1}", en: "Step {0} of {1}", de: "Schritt {0} von {1}" },
-        "boton_cambiar_datos": { es: "Cambiar usuario o contraseña", en: "Change username or password", de: "Benutzername oder Passwort ändern" },
         "popup_color_ficha_titulo": { es: "Elige el color de las fichas", en: "Choose the chip color", de: "Farbe der Chips wählen" },
         "form_continuar": { es: "Continuar", en: "Continue", de: "Weiter" },
         "form_atras": { es: "Atrás", en: "Back", de: "Zurück" },
@@ -1760,5 +2085,251 @@ QtObject {
             en: "That photo couldn't be checked. Please try again.",
             de: "Dieses Foto konnte nicht überprüft werden. Bitte versuche es erneut."
         },
+        // ── Temporadas ──
+        "temporada_origen": { es: "Temporada 0 · Primigenio", en: "Season 0 · Primordial", de: "Saison 0 · Ursprung" },
+        "temporada_fuego": { es: "Temporada del Fuego", en: "Season of Fire", de: "Saison des Feuers" },
+        "temporada_hielo": { es: "Temporada del Hielo", en: "Season of Ice", de: "Saison des Eises" },
+        "temporada_rayo": { es: "Temporada del Rayo", en: "Season of Lightning", de: "Saison des Blitzes" },
+        "tema_origen": { es: "Primigenio", en: "Primordial", de: "Ursprung" },
+        "tema_fuego": { es: "Fuego", en: "Fire", de: "Feuer" },
+        "tema_hielo": { es: "Hielo", en: "Ice", de: "Eis" },
+        "tema_rayo": { es: "Rayo", en: "Lightning", de: "Blitz" },
+        "titulo_temporada_1": { es: "Campeón: {0}", en: "Champion of {0}", de: "Meister: {0}" },
+        "titulo_temporada_2": { es: "Subcampeón: {0}", en: "Runner-up of {0}", de: "Vizemeister: {0}" },
+        "titulo_temporada_3": { es: "Bronce: {0}", en: "Bronze of {0}", de: "Bronze: {0}" },
+        "bordado_puesto_1": { es: "CAMPEÓN", en: "CHAMPION", de: "MEISTER" },
+        "bordado_puesto_2": { es: "SEGUNDO", en: "SECOND", de: "ZWEITER" },
+        "bordado_puesto_3": { es: "TERCERO", en: "THIRD", de: "DRITTER" },
+        "pieza_marco": { es: "Marco de temporada: {0}", en: "Season frame: {0}", de: "Saisonrahmen: {0}" },
+        "pieza_campeon": { es: "Mesa de campeón: {0}", en: "Champion's table: {0}", de: "Meistertisch: {0}" },
+        "pieza_aura": { es: "Aura de ganador: {0}", en: "Winner's aura: {0}", de: "Siegeraura: {0}" },
+        "pieza_allin": { es: "All-in: {0}", en: "All-in: {0}", de: "All-in: {0}" },
+        "pieza_pano": { es: "Paño: {0}", en: "Felt: {0}", de: "Tuch: {0}" },
+        "pieza_reverso": { es: "Reverso: {0}", en: "Card back: {0}", de: "Kartenrücken: {0}" },
+        "pieza_borde": { es: "Borde de mesa: {0}", en: "Table rail: {0}", de: "Tischrand: {0}" },
+        "pieza_reto": { es: "Superviviente: {0}", en: "Survivor of {0}", de: "Überlebender: {0}" },
+        "deco_ficha_congelada": { es: "Ficha congelada", en: "Frozen chip", de: "Gefrorener Chip" },
+        "deco_ficha_carambanos": { es: "Ficha con carámbanos", en: "Icicle chip", de: "Eiszapfen-Chip" },
+        "deco_diamante_hielo": { es: "Diamante de hielo", en: "Ice diamond", de: "Eisdiamant" },
+        "deco_carta_bloque_hielo": { es: "As en bloque de hielo", en: "Ace in an ice block", de: "Ass im Eisblock" },
+        "deco_reina_escarcha": { es: "Reina de escarcha", en: "Frost queen", de: "Frostkönigin" },
+        "deco_escalera_hielo": { es: "Escalera real helada", en: "Frozen royal flush", de: "Eisiger Royal Flush" },
+        "deco_ficha_electrica": { es: "Ficha electrificada", en: "Electric chip", de: "Elektrischer Chip" },
+        "deco_pila_chispa": { es: "Pila con chispas", en: "Sparking stack", de: "Funkenstapel" },
+        "deco_trebol_tormenta": { es: "Trébol de tormenta", en: "Storm club", de: "Sturmkreuz" },
+        "deco_as_cargado": { es: "As cargado", en: "Charged ace", de: "Geladenes Ass" },
+        "deco_trio_sietes_arco": { es: "Trío de sietes en cadena", en: "Chained three sevens", de: "Drei Siebenen unter Strom" },
+        "deco_poker_reyes": { es: "Póker de reyes", en: "Four kings", de: "Vier Könige" },
+        "deco_ficha_brasa": { es: "Ficha de brasa", en: "Ember chip", de: "Glut-Chip" },
+        "deco_pila_fundida": { es: "Pila fundida", en: "Melting stack", de: "Schmelzender Stapel" },
+        "deco_picas_lava": { es: "Picas de lava", en: "Lava spade", de: "Lava-Pik" },
+        "deco_rey_brasas": { es: "Rey chamuscado", en: "Scorched king", de: "Versengter König" },
+        "deco_as_llamas": { es: "As en llamas", en: "Ace on fire", de: "Ass in Flammen" },
+        "deco_trio_ases_fuego": { es: "Trío de ases ardiendo", en: "Three burning aces", de: "Drei brennende Asse" },
+        "temporada_cerrando": { es: "Cerrando…", en: "Closing…", de: "Wird beendet …" },
+        "temporada_quedan_min": { es: "Quedan {0} min", en: "{0} min left", de: "Noch {0} Min." },
+        "temporada_quedan_horas": { es: "Quedan {0} horas", en: "{0} hours left", de: "Noch {0} Stunden" },
+        "temporada_queda_1": { es: "Queda 1 día", en: "1 day left", de: "Noch 1 Tag" },
+        "temporada_quedan": { es: "Quedan {0} días", en: "{0} days left", de: "Noch {0} Tage" },
+        "temporada_terminada": { es: "Terminada", en: "Finished", de: "Beendet" },
+        "temporada_anterior": { es: "Temporada anterior", en: "Previous season", de: "Vorherige Saison" },
+        "temporada_siguiente": { es: "Temporada siguiente", en: "Next season", de: "Nächste Saison" },
+        "temporada_como_se_gana": { es: "Cómo se gana", en: "How to win", de: "So gewinnst du" },
+        "temporada_ordinal": { es: "{0}.º", en: "No. {0}", de: "{0}." },
+        "temporada_puesto_en": { es: "Puesto {0}, {1}", en: "No. {0}, {1}", de: "Platz {0}, {1}" },
+        "temporada_para_el_podio": { es: "Para entrar en el podio", en: "To make the podium", de: "Für das Podium" },
+        "temporada_sin_cuenta": {
+            es: "Con una cuenta gratis optas a todo esto.",
+            en: "With a free account you can win all of this.",
+            de: "Mit einem kostenlosen Konto kannst du all das gewinnen."
+        },
+        "temporada_partidas": { es: "partidas oficiales", en: "ranked games", de: "gewertete Partien" },
+        "temporada_personas": { es: "personas distintas", en: "different people", de: "verschiedene Gegner" },
+        "temporada_entre_tres": { es: "entre los tres primeros", en: "in the top three", de: "unter den ersten drei" },
+        "temporada_faltan_dos": {
+            es: "Te faltan {0} partidas y {1} personas distintas",
+            en: "{0} more games and {1} more different people to go",
+            de: "Dir fehlen {0} Partien und {1} verschiedene Gegner"
+        },
+        "temporada_falta_partida": {
+            es: "Te falta 1 partida para optar al podio",
+            en: "1 more game to qualify for the podium",
+            de: "Dir fehlt 1 Partie für das Podium"
+        },
+        "temporada_faltan_partidas": {
+            es: "Te faltan {0} partidas para optar al podio",
+            en: "{0} more games to qualify for the podium",
+            de: "Dir fehlen {0} Partien für das Podium"
+        },
+        "temporada_falta_persona": {
+            es: "Te falta jugar con 1 persona distinta más",
+            en: "You need to play with 1 more person",
+            de: "Du musst noch gegen 1 weitere Person spielen"
+        },
+        "temporada_faltan_personas": {
+            es: "Te falta jugar con {0} personas distintas más",
+            en: "You need to play with {0} more different people",
+            de: "Du musst noch gegen {0} weitere Personen spielen"
+        },
+        "temporada_vas": { es: "Vas en el puesto {0}", en: "You are in place {0}", de: "Du bist auf Platz {0}" },
+        "ranking_n_partidas": { es: "{0} partidas", en: "{0} games", de: "{0} Partien" },
+        "ranking_de_minimo": { es: "{0} de {1} partidas", en: "{0} of {1} games", de: "{0} von {1} Partien" },
+        "ranking_n_personas": { es: "{0} de {1} personas", en: "{0} of {1} people", de: "{0} von {1} Personen" },
+        "ranking_temporada_vacio": {
+            es: "Nadie ha jugado todavía esta temporada. Tu próxima partida oficial te pone aquí.",
+            en: "Nobody has played this season yet. Your next ranked game puts you here.",
+            de: "In dieser Saison hat noch niemand gespielt. Mit deiner nächsten gewerteten Partie stehst du hier."
+        },
+        "premio_marco": { es: "Marco", en: "Frame", de: "Rahmen" },
+        "premio_titulo": { es: "Título", en: "Title", de: "Titel" },
+        "premio_mesa": { es: "Mesa de campeón", en: "Champion's table", de: "Meistertisch" },
+        "premio_aura": { es: "Aura de ganador", en: "Winner's aura", de: "Siegeraura" },
+        "premio_solo_primero": { es: "Solo el primero", en: "First place only", de: "Nur der Erste" },
+        "premio_treboles": { es: "{0} Tréboles", en: "{0} Clovers", de: "{0} Kleeblätter" },
+        "premio_reto": { es: "Reto {0}", en: "Challenge {0}", de: "Herausforderung {0}" },
+        "premio_como_podio_1": { es: "Quedando primero al terminar la temporada", en: "By finishing first when the season ends", de: "Als Erster am Ende der Saison" },
+        "premio_como_podio_2": { es: "Quedando segundo al terminar la temporada", en: "By finishing second when the season ends", de: "Als Zweiter am Ende der Saison" },
+        "premio_como_podio_3": { es: "Quedando tercero al terminar la temporada", en: "By finishing third when the season ends", de: "Als Dritter am Ende der Saison" },
+        "premio_como_escalera": {
+            es: "Ganando el reto {0} de la escalera de temporada",
+            en: "By beating challenge {0} of the season ladder",
+            de: "Für Herausforderung {0} der Saisonleiter"
+        },
+        "premio_como_tienda": {
+            es: "En la tienda por {0} Tréboles, solo esta temporada",
+            en: "In the shop for {0} Clovers, this season only",
+            de: "Im Shop für {0} Kleeblätter, nur diese Saison"
+        },
+        "premio_ir_retos": { es: "Ir a los retos", en: "Go to challenges", de: "Zu den Herausforderungen" },
+        "premio_ir_tienda": { es: "Ir a la tienda", en: "Go to the shop", de: "Zum Shop" },
+        "grupo_podio": { es: "Podio", en: "Podium", de: "Podium" },
+        "grupo_podio_nota": { es: "Para los tres primeros, para siempre", en: "For the top three, forever", de: "Für die ersten drei, für immer" },
+        "grupo_escalera_nota": { es: "Cinco retos contra bots", en: "Five challenges against bots", de: "Fünf Herausforderungen gegen Bots" },
+        "grupo_tienda_nota": { es: "Se compran con Tréboles", en: "Bought with Clovers", de: "Für Kleeblätter" },
+        "final_puesto_1": { es: "Has ganado la temporada", en: "You won the season", de: "Du hast die Saison gewonnen" },
+        "final_puesto_2": { es: "Segundo puesto", en: "Second place", de: "Zweiter Platz" },
+        "final_puesto_3": { es: "Tercer puesto", en: "Third place", de: "Dritter Platz" },
+        "final_puesto_n": { es: "Has quedado en el puesto {0}", en: "You finished in place {0}", de: "Du bist auf Platz {0} gelandet" },
+        "final_sin_puesto": { es: "No llegaste a optar al podio", en: "You did not qualify for the podium", de: "Du hast dich nicht für das Podium qualifiziert" },
+        "final_sin_jugar": { es: "No jugaste esta temporada", en: "You did not play this season", de: "Du hast diese Saison nicht gespielt" },
+        "final_detalle": { es: "{0} puntos · {1} partidas · {2} jugadores", en: "{0} points · {1} games · {2} players", de: "{0} Punkte · {1} Partien · {2} Spieler" },
+        "final_te_llevas_1": {
+            es: "El marco, el título, la mesa de campeón y el aura ya son tuyos, para siempre.",
+            en: "The frame, the title, the champion's table and the aura are yours, forever.",
+            de: "Rahmen, Titel, Meistertisch und Aura gehören dir, für immer."
+        },
+        "final_te_llevas": {
+            es: "El marco, el título y la mesa de campeón ya son tuyos, para siempre.",
+            en: "The frame, the title and the champion's table are yours, forever.",
+            de: "Rahmen, Titel und Meistertisch gehören dir, für immer."
+        },
+        "final_participar": {
+            es: "Por jugar la temporada te llevas {0} Tréboles.",
+            en: "For playing the season you get {0} Clovers.",
+            de: "Für deine Teilnahme bekommst du {0} Kleeblätter."
+        },
+        "final_ponermelo": { es: "Ponérmelo todo", en: "Wear it all", de: "Alles anlegen" },
+        "final_ver_actual": { es: "Ver la actual: {0}", en: "See the current one: {0}", de: "Aktuelle ansehen: {0}" },
+        "regla_podio_titulo": { es: "Para entrar en el podio", en: "To make the podium", de: "Für das Podium" },
+        "regla_podio": {
+            es: "Necesitas las tres cosas: jugar al menos {0} partidas oficiales, haber jugado con al menos {1} personas distintas sumando todas tus partidas (los bots no cuentan) y estar entre los tres con más puntos cuando termine.",
+            en: "You need all three: play at least {0} ranked games, have played with at least {1} different people across all your games (bots do not count) and be among the top three on points when it ends.",
+            de: "Du brauchst alle drei: mindestens {0} gewertete Partien, über alle Partien hinweg mindestens {1} verschiedene Mitspieler (Bots zählen nicht) und am Ende einen der ersten drei Plätze nach Punkten."
+        },
+        "regla_podio_origen": {
+            es: "Necesitas las dos cosas: tener al menos {0} partidas oficiales y estar entre los tres con más puntos cuando termine.",
+            en: "You need both: at least {0} ranked games and a place among the top three on points when it ends.",
+            de: "Du brauchst beides: mindestens {0} gewertete Partien und am Ende einen der ersten drei Plätze nach Punkten."
+        },
+        "regla_oficial_titulo": { es: "Qué es una partida oficial", en: "What a ranked game is", de: "Was eine gewertete Partie ist" },
+        "regla_oficial": {
+            es: "Una con al menos 2 jugadores con cuenta y 5 manos jugadas. Puede haber bots, pero jugar solo contra bots no cuenta.",
+            en: "One with at least 2 players with an account and 5 hands played. Bots may join, but playing only against bots does not count.",
+            de: "Eine mit mindestens 2 Spielern mit Konto und 5 gespielten Händen. Bots dürfen dabei sein, aber nur gegen Bots zu spielen zählt nicht."
+        },
+        "regla_puntos_titulo": { es: "Cómo se ganan puntos", en: "How you earn points", de: "Wie man Punkte sammelt" },
+        "regla_puntos": {
+            es: "Todos empiezan con 1.000. Al acabar cada partida se mira a quién has superado y quién te ha superado. Superar a alguien con más puntos suma más, y quedar por detrás de alguien con menos resta más. No hace falta ganar: quedar segundo entre seis suele sumar. Los bots cuentan la mitad.",
+            en: "Everyone starts with 1,000. When a game ends, it looks at who you finished ahead of and who finished ahead of you. Beating someone with more points earns more, and finishing behind someone with fewer costs more. You do not have to win: second out of six usually earns points. Bots count half.",
+            de: "Alle beginnen mit 1.000. Am Ende jeder Partie zählt, wen du hinter dir gelassen hast und wer vor dir lag. Jemanden mit mehr Punkten zu schlagen bringt mehr, hinter jemandem mit weniger zu landen kostet mehr. Du musst nicht gewinnen: Zweiter von sechs bringt meist Punkte. Bots zählen halb."
+        },
+        "regla_repetir_titulo": { es: "Si repites rivales", en: "If you repeat opponents", de: "Wenn du dieselben Gegner hast" },
+        "regla_repetir": {
+            es: "Las 3 primeras partidas del día con el mismo grupo cuentan enteras, de la 4.ª a la 6.ª valen la mitad y desde la 7.ª no mueven puntos.",
+            en: "The first 3 games of the day with the same group count in full, the 4th to the 6th count half, and from the 7th on they do not change points.",
+            de: "Die ersten 3 Partien des Tages mit derselben Gruppe zählen voll, die 4. bis 6. halb, und ab der 7. ändern sich keine Punkte mehr."
+        },
+        "regla_abandono_titulo": { es: "Si abandonas", en: "If you leave", de: "Wenn du aufgibst" },
+        "regla_abandono": { es: "Cuenta como quedar último.", en: "It counts as finishing last.", de: "Das zählt als letzter Platz." },
+        "regla_empate_titulo": { es: "Empates", en: "Ties", de: "Gleichstand" },
+        "regla_empate": {
+            es: "Va delante quien tenga más victorias en la temporada.",
+            en: "Whoever has more wins in the season goes first.",
+            de: "Vorn liegt, wer in der Saison mehr Siege hat."
+        },
+        "regla_premios_titulo": { es: "Premios", en: "Prizes", de: "Preise" },
+        "regla_premios": {
+            es: "Los tres del podio se llevan marco, título y mesa de campeón; el primero, además, el aura. Con {0} partidas y sin podio, 200 Tréboles. Todo es para siempre.",
+            en: "The top three get a frame, a title and a champion's table; first place also gets the aura. With {0} games and no podium, 200 Clovers. It is all yours forever.",
+            de: "Die ersten drei bekommen Rahmen, Titel und Meistertisch; der Erste dazu die Aura. Mit {0} Partien ohne Podium gibt es 200 Kleeblätter. Alles für immer."
+        },
+        "reto_temporada_1_nombre": { es: "Primer aviso", en: "First warning", de: "Erste Warnung" },
+        "reto_temporada_1_descripcion": { es: "Gana a 3 bots fáciles en 12 manos.", en: "Beat 3 easy bots in 12 hands.", de: "Schlage 3 leichte Bots in 12 Händen." },
+        "reto_temporada_2_nombre": { es: "Todo dentro", en: "All in", de: "Alles rein" },
+        "reto_temporada_2_descripcion": {
+            es: "Cara a cara contra un bot normal, los dos con solo 10 ciegas.",
+            en: "Heads-up against a normal bot, both with only 10 blinds.",
+            de: "Eins gegen eins gegen einen normalen Bot, beide mit nur 10 Blinds."
+        },
+        "reto_temporada_3_nombre": { es: "Mesa llena", en: "Full table", de: "Voller Tisch" },
+        "reto_temporada_3_descripcion": { es: "Elimina a 5 bots normales.", en: "Knock out 5 normal bots.", de: "Wirf 5 normale Bots raus." },
+        "reto_temporada_4_nombre": { es: "Contrarreloj", en: "Against the clock", de: "Gegen die Uhr" },
+        "reto_temporada_4_descripcion": {
+            es: "Ten más fichas que 4 bots expertos tras 15 manos.",
+            en: "Have more chips than 4 expert bots after 15 hands.",
+            de: "Hab nach 15 Händen mehr Chips als 4 Experten-Bots."
+        },
+        "reto_temporada_5_nombre": { es: "La prueba", en: "The trial", de: "Die Prüfung" },
+        "reto_temporada_5_descripcion": {
+            es: "Elimina a 5 bots expertos con 50 ciegas cada uno.",
+            en: "Knock out 5 expert bots with 50 blinds each.",
+            de: "Wirf 5 Experten-Bots mit je 50 Blinds raus."
+        },
+        "reto_reclamado_objeto": {
+            es: "Conseguido: {0}. Ya puedes ponértelo.",
+            en: "Earned: {0}. You can wear it now.",
+            de: "Erhalten: {0}. Du kannst es jetzt anlegen."
+        },
+        "tienda_de_temporada": { es: "{0}. {1}", en: "{0}. {1}", de: "{0}. {1}" },
+        "nombre_treboles": { es: "Tréboles", en: "Clovers", de: "Kleeblätter" },
+        "error_reto_temporada_terminada": {
+            es: "Esa temporada ya ha terminado y su premio ya no se puede reclamar.",
+            en: "That season is over and its prize can no longer be claimed.",
+            de: "Diese Saison ist vorbei, der Preis kann nicht mehr abgeholt werden."
+        },
+        "error_objeto_de_premio": {
+            es: "Ese objeto no se vende: se gana.",
+            en: "That item is not for sale: you win it.",
+            de: "Dieser Gegenstand ist nicht zu kaufen, man gewinnt ihn."
+        },
+        "error_objeto_fuera_de_temporada": {
+            es: "Ese objeto solo se vende durante su temporada.",
+            en: "That item is only sold during its season.",
+            de: "Dieser Gegenstand wird nur in seiner Saison verkauft."
+        },
+        "error_temporada_no_abierta": { es: "No hay ninguna temporada abierta.", en: "There is no open season.", de: "Es läuft keine Saison." },
+        "error_temporada_fecha_pasada": { es: "La fecha tiene que ser futura.", en: "The date must be in the future.", de: "Das Datum muss in der Zukunft liegen." },
+        "error_temporada_accion": { es: "No se pudo hacer.", en: "That could not be done.", de: "Das ging nicht." },
+        "admin_temporada": { es: "Temporada", en: "Season", de: "Saison" },
+        "admin_temporada_actual": { es: "{0}, hasta el {1}", en: "{0}, until {1}", de: "{0}, bis {1}" },
+        "admin_temporada_dias": { es: "Días hasta el final", en: "Days until the end", de: "Tage bis zum Ende" },
+        "admin_temporada_mover": { es: "Mover el final", en: "Move the end", de: "Ende verschieben" },
+        "admin_temporada_cerrar": { es: "Cerrarla ahora", en: "Close it now", de: "Jetzt beenden" },
+        "admin_temporada_confirmar": {
+            es: "¿Seguro? Reparte los premios y abre la siguiente",
+            en: "Sure? It hands out the prizes and opens the next one",
+            de: "Sicher? Verteilt die Preise und öffnet die nächste"
+        },
+        "admin_temporada_hecho": { es: "Hecho", en: "Done", de: "Erledigt" },
     })
 }

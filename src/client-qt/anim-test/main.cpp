@@ -30,6 +30,7 @@
 
 #include <iostream>
 
+#include "../DibujosQml.hpp"
 #include "Disco.hpp"
 
 int main(int argc, char* argv[]) {
@@ -90,6 +91,7 @@ int main(int argc, char* argv[]) {
 
   Disco disco;
   QQmlApplicationEngine engine;
+  DibujosQml::registrar(engine);
   engine.rootContext()->setContextProperty("Disco", &disco);
   engine.setInitialProperties({{"candidatos", candidatos},
                                {"dirSonidos", dirSonidos},

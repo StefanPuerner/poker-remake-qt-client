@@ -16,7 +16,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -70,12 +70,6 @@ Popup {
         popup.open();
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
         width: popup.availableWidth
@@ -87,8 +81,8 @@ Popup {
             text: Idioma.t("titulo_ajustar_foto")
             color: Tema.colorTexto
             font.family: Tema.fuenteElegante
+            font.pixelSize: 22 * Tema.escala
             font.bold: true
-            font.pixelSize: 16 * Tema.escala
         }
 
 
@@ -181,7 +175,7 @@ Popup {
                 anchors.verticalCenter: parent.verticalCenter
                 text: Idioma.t("texto_zoom_foto")
                 color: Tema.colorTextoTenue
-                font.pixelSize: 12 * Tema.escala
+                font.pixelSize: 15 * Tema.escala
             }
             Slider {
                 id: zoomSlider

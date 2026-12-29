@@ -1,53 +1,51 @@
-// Interruptor.qml (móvil) — mismo toggle on/off del cliente de escritorio,
-// pero la zona pulsable ya no es del tamaño del propio dibujo (36×20, muy
-// por debajo del mínimo táctil) — la raíz pasa a ser un Item del tamaño de
-// Tema.tamanoMinTactil, con el interruptor dibujado centrado dentro y algo
-// más grande para que se lea bien. Ver Parte 7 del plan de diseño móvil.
+// Interruptor.qml — encendido/apagado: canal hundido con un pomo que se desliza y se
+// vuelve de oro. "activo" es de quien lo usa: al tocar solo se avisa con alternado().
 pragma ComponentBehavior: Bound
 import QtQuick
 import PokerQuickMobile
 
 Item {
-    id: zonaTactil
+    id: interruptor
     property bool activo: false
     signal alternado()
-    width: Tema.tactil
+    width: 52 * Tema.escala
     height: Tema.tactil
+    opacity: enabled ? 1 : 0.45
+    Accessible.role: Accessible.CheckBox
+    Accessible.checked: activo
 
-    Rectangle {
-        id: interruptor
+    MarcoHueco {
+        id: canal
         anchors.centerIn: parent
-        width: 40 * Tema.escala
-        height: 22 * Tema.escala
+        width: parent.width
+        height: 28 * Tema.escala
         radius: height / 2
-        color: Tema.colorFondo
-        border.width: 1
-        border.color: zonaTactil.activo ? Tema.colorAccent : Tema.colorBorde
-        Behavior on border.color {
-            ColorAnimation {
-                duration: 120
-            }
-        }
+        activo: interruptor.activo
         Rectangle {
-            width: 16 * Tema.escala
-            height: 16 * Tema.escala
-            radius: width / 2
-            anchors.verticalCenter: parent.verticalCenter
-            x: zonaTactil.activo ? parent.width - width - 3 * Tema.escala : 3 * Tema.escala
-            color: zonaTactil.activo ? Tema.colorAccent : Tema.colorTextoTenue
-            Behavior on x {
-                NumberAnimation {
-                    duration: 120
-                }
-            }
+            anchors.fill: parent
+            anchors.margins: 2
+            radius: height / 2
+            color: Tema.colorAccent
+            opacity: interruptor.activo ? 0.4 : 0
+            Behavior on opacity { NumberAnimation { duration: 170 } }
         }
     }
-
+    Superficie {
+        tipo: interruptor.activo ? "oro" : "placa"
+        width: 24 * Tema.escala
+        height: width
+        radio: width / 2
+        y: (parent.height - height) / 2
+        x: interruptor.activo ? parent.width - width - 2 * Tema.escala : 2 * Tema.escala
+        scale: area.pressed ? 0.9 : 1
+        Behavior on x { NumberAnimation { duration: 190; easing.type: Easing.OutBack; easing.overshoot: 1.1 } }
+        Behavior on scale { NumberAnimation { duration: 110 } }
+    }
     MouseArea {
+        id: area
         anchors.fill: parent
-        onClicked: {
-            zonaTactil.activo = !zonaTactil.activo;
-            zonaTactil.alternado();
-        }
+        anchors.margins: -4 * Tema.escala
+        cursorShape: Qt.PointingHandCursor
+        onClicked: interruptor.alternado()
     }
 }

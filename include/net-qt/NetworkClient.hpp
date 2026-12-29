@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QList>
@@ -24,6 +25,35 @@
 #include "../net/Protocol.hpp"
 #include "../net/ServerConfig.hpp"
 #include "QtEndian"  // qToBigEndian
+
+// Socket que usa la conexión con el servidor. En escritorio y móvil nativo es
+// QSslSocket (TLS con pin de certificado). En el cliente web (Qt for
+// WebAssembly) no hay sockets TCP: TransporteWeb ofrece la misma interfaz
+// sobre un WebSocket seguro (ver include/net-qt/TransporteWeb.hpp).
+#if defined(Q_OS_WASM)
+#include "TransporteWeb.hpp"
+using SocketRed = TransporteWeb;
+#else
+using SocketRed = QSslSocket;
+#endif
+
+/// Por qué una petición efímera (ver enviarPeticionEfimera) se quedó sin
+/// respuesta. Antes solo había "payload vacío", que mezclaba dos cosas muy
+/// distintas de cara al jugador: que no haya red (avión, wifi caído, servidor
+/// apagado) y que el servidor esté ahí pero no conteste a tiempo. El primer
+/// caso se arregla mirando la conexión; el segundo, reintentando.
+enum class FalloEfimero {
+  Ninguno,       ///< hubo respuesta: el payload es la del servidor
+  ErrorDeRed,    ///< el socket falló (no se pudo abrir, se cortó, TLS)
+  SinRespuesta,  ///< se agotó el plazo sin que llegara nada
+};
+
+/// Clave de Idioma de una petición que se quedó sin respuesta: la red se arregla mirando la
+/// conexión; el plazo, reintentando.
+inline QString claveDeFallo(FalloEfimero fallo) {
+  return fallo == FalloEfimero::ErrorDeRed ? QStringLiteral("error_sin_red")
+                                           : QStringLiteral("error_conexion_timeout");
+}
 
 class NetworkClient : public QObject {
   Q_OBJECT
@@ -55,6 +85,8 @@ class NetworkClient : public QObject {
   // un único QVariantMap con las 6 claves del marco equipado en vez de 6
   // parámetros sueltos en la señal.
   Q_PROPERTY(QVariantMap loadoutMarco READ loadoutMarco NOTIFY loadoutMarcoCambiaron)
+  /// La temporada abierta y las cerradas, ver consultarTemporada(). Vacía hasta la primera respuesta.
+  Q_PROPERTY(QVariantMap temporada READ temporada NOTIFY temporadaCambio)
   // Perfil de OTRO jugador (Amigos/Recientes/Búsqueda/Ranking) -- Q_PROPERTY
   // SEPARADA de estadisticasCuenta, a propósito: son las mismas ~19
   // estadísticas pero de una cuenta ajena, no la propia -- mirar el perfil
@@ -95,17 +127,55 @@ class NetworkClient : public QObject {
     // socket -- aquí, en el constructor, cubre las dos formas de arrancar
     // (conectar()/cargarPartidaGuardada() para socket_, conectarPresencia()
     // para presenciaSocket_) sin tener que repetirlo en cada una.
-    socket_.setPeerVerifyMode(QSslSocket::VerifyNone);
-    presenciaSocket_.setPeerVerifyMode(QSslSocket::VerifyNone);
+    socket_.setPeerVerifyMode(SocketRed::VerifyNone);
+    presenciaSocket_.setPeerVerifyMode(SocketRed::VerifyNone);
   }
 
   int plazoVotoMs() const { return plazoVotoMs_; }
+  /// La interfaz avisa de que está en mitad de una animación de entrada: las respuestas a las
+  /// consultas esperan a que acabe (dos segundos como mucho). Ver entregar().
+  void setEscenaOcupada(bool ocupada) {
+    if (!timerPendientes_.isActive() && timerPendientes_.interval() == 0) {
+      timerPendientes_.setInterval(16);
+      connect(&timerPendientes_, &QTimer::timeout, this, [this]() {
+        if (escenaOcupada_ || pendientes_.isEmpty()) { timerPendientes_.stop(); return; }
+        pendientes_.takeFirst()();
+      });
+      topeEscena_.setSingleShot(true);
+      topeEscena_.setInterval(2000);
+      connect(&topeEscena_, &QTimer::timeout, this, [this]() { setEscenaOcupada(false); });
+    }
+    escenaOcupada_ = ocupada;
+    if (ocupada) topeEscena_.start(); else topeEscena_.stop();
+    if (!ocupada && !pendientes_.isEmpty()) timerPendientes_.start();
+  }
+
+  /// Lo último que se supo de esta cuenta en este dispositivo, para enseñarlo desde el primer
+  /// fotograma en vez de un «Nivel 1» sin mesa ni marco. Lo pone al día la respuesta del servidor.
+  void sembrarCuenta(const QVariantMap& estadisticas, const QVariantMap& loadout,
+                     const QVariantMap& temporada, const QVariantList& logros,
+                     const QVariantList& tienda) {
+    if (!estadisticas.isEmpty()) { estadisticasCuenta_ = estadisticas; emit estadisticasCuentaCambiaron(); }
+    if (!loadout.isEmpty()) { loadoutMarco_ = loadout; emit loadoutMarcoCambiaron(); }
+    if (!temporada.isEmpty()) { temporada_ = temporada; emit temporadaCambio(); }
+    if (!tienda.isEmpty()) emit tiendaActualizada(tienda);
+    if (!logros.isEmpty()) emit logrosActualizados(logros);
+  }
+  void sembrarFoto(int accountId, bool mesa, const QString& base64) {
+    auto& cache = mesa ? fotosMesaCache_ : fotosCache_;
+    if (base64.isEmpty() || cache.contains(accountId)) return;
+    cache.insert(accountId, {{"base64", base64}, {"hash", QString()}});
+    ++fotosCambios_;
+    emit fotoPerfilActualizada(accountId);
+  }
+
   int manosDisputadasFinal() const { return manosDisputadasFinal_; }
   QString mejorManoFinal() const { return mejorManoFinal_; }
   QString mejorManoJugadorFinal() const { return mejorManoJugadorFinal_; }
   QString eliminacionesFinalCsv() const { return eliminacionesFinalCsv_; }
   QVariantMap estadisticasCuenta() const { return estadisticasCuenta_; }
   QVariantMap loadoutMarco() const { return loadoutMarco_; }
+  QVariantMap temporada() const { return temporada_; }
   QVariantMap perfilJugador() const { return perfilJugador_; }
   int fotosCambios() const { return fotosCambios_; }
   bool esEspectador() const { return esEspectador_; }
@@ -258,7 +328,8 @@ class NetworkClient : public QObject {
         [this](const std::string& payload) {
           emit rankingActualizado(
               QString::fromStdString(net::jsonGetStr(payload, "ranking")),
-              QString::fromStdString(net::jsonGetStr(payload, "acabados")));
+              QString::fromStdString(net::jsonGetStr(payload, "acabados")),
+              QString::fromStdString(net::jsonGetStr(payload, "temporada")));
         });
   }
 
@@ -328,17 +399,20 @@ class NetworkClient : public QObject {
     enviarPeticionEfimera(host, puerto, net::buildMsg(net::MsgType::REGISTER, {
         {"username", username.toStdString()},
         {"password", password.toStdString()},
-    }), [this](const std::string& payload) {
-      // Vacío = la red falló o no contestó a tiempo, no un "no" del servidor:
-      // sin mensaje propio, el error salía en blanco y parecía no hacer nada.
-      // Clave para Idioma.t() (ver docs/plan-idiomas.md), NO una frase en
-      // español: vacío = la red falló o no contestó a tiempo, no un "no"
-      // del servidor -- sin mensaje propio esto se veía en blanco.
-      if (payload.empty()) { emit registroError(QStringLiteral("error_conexion_timeout")); return; }
+        {"con_codigo", "1"},
+    }), [this](const std::string& payload, FalloEfimero fallo) {
+      // Sin respuesta NO es un "no" del servidor: sin mensaje propio, el error
+      // salía en blanco y parecía que el botón no hacía nada. Lo que se emite
+      // es una CLAVE para Idioma.t() (ver docs/plan-idiomas.md), no una frase.
+      if (fallo != FalloEfimero::Ninguno) {
+        emit registroError(claveDeFallo(fallo));
+        return;
+      }
       if (net::jsonGetStr(payload, "evento") == "REGISTRO_OK") {
         token_ = QString::fromStdString(net::jsonGetStr(payload, "token"));
         nombre_ = QString::fromStdString(net::jsonGetStr(payload, "username"));
-        emit registroOk(net::jsonGetInt(payload, "account_id"), nombre_, token_);
+        emit registroOk(net::jsonGetInt(payload, "account_id"), nombre_, token_,
+                        QString::fromStdString(net::jsonGetStr(payload, "codigo")));
       } else {
         emit registroError(QString::fromStdString(net::jsonGetStr(payload, "mensaje")));
       }
@@ -349,18 +423,60 @@ class NetworkClient : public QObject {
     enviarPeticionEfimera(host, puerto, net::buildMsg(net::MsgType::LOGIN, {
         {"username", username.toStdString()},
         {"password", password.toStdString()},
-    }), [this](const std::string& payload) {
-      // Ver registrar(): vacío = sin respuesta, no un error del servidor.
-      // Clave para Idioma.t() (ver docs/plan-idiomas.md), NO una frase en
-      // español: vacío = la red falló o no contestó a tiempo, no un "no"
-      // del servidor -- sin mensaje propio esto se veía en blanco.
-      if (payload.empty()) { emit loginError(QStringLiteral("error_conexion_timeout")); return; }
+    }), [this](const std::string& payload, FalloEfimero fallo) {
+      // Ver registrar(): clave para Idioma.t(), y un mensaje distinto si lo que
+      // falló fue la red (se arregla mirando la conexión) o el plazo (reintentar).
+      if (fallo != FalloEfimero::Ninguno) {
+        emit loginError(claveDeFallo(fallo));
+        return;
+      }
       if (net::jsonGetStr(payload, "evento") == "LOGIN_OK") {
         token_ = QString::fromStdString(net::jsonGetStr(payload, "token"));
         nombre_ = QString::fromStdString(net::jsonGetStr(payload, "username"));
         emit loginOk(net::jsonGetInt(payload, "account_id"), nombre_, token_);
       } else {
         emit loginError(QString::fromStdString(net::jsonGetStr(payload, "mensaje")));
+      }
+    }, kTimeoutCuentaMs);
+  }
+
+  /// Contraseña nueva con un código de recuperación (el propio o uno del administrador).
+  /// Si vale, deja la sesión abierta, como iniciarSesion().
+  Q_INVOKABLE void recuperarPassword(const QString& host, quint16 puerto, QString username,
+                                     QString codigo, QString passwordNueva) {
+    enviarPeticionEfimera(host, puerto, net::buildMsg(net::MsgType::RECUPERAR_PASSWORD, {
+        {"username",       username.toStdString()},
+        {"codigo",         codigo.toStdString()},
+        {"password_nueva", passwordNueva.toStdString()},
+    }), [this](const std::string& payload, FalloEfimero fallo) {
+      if (fallo != FalloEfimero::Ninguno) {
+        emit loginError(claveDeFallo(fallo));
+        return;
+      }
+      if (net::jsonGetStr(payload, "evento") == "RECUPERACION_OK") {
+        token_ = QString::fromStdString(net::jsonGetStr(payload, "token"));
+        nombre_ = QString::fromStdString(net::jsonGetStr(payload, "username"));
+        emit recuperacionOk(net::jsonGetInt(payload, "account_id"), nombre_, token_,
+                            QString::fromStdString(net::jsonGetStr(payload, "codigo")));
+      } else {
+        emit loginError(QString::fromStdString(net::jsonGetStr(payload, "mensaje")));
+      }
+    }, kTimeoutCuentaMs);
+  }
+
+  /// Código de recuperación nuevo para la propia cuenta (el anterior deja de valer).
+  Q_INVOKABLE void crearCodigoRecuperacion(const QString& host, quint16 puerto, QString token,
+                                           QString password) {
+    enviarPeticionEfimera(host, puerto, net::buildMsg(net::MsgType::CREAR_CODIGO_RECUPERACION, {
+        {"token",    token.toStdString()},
+        {"password", password.toStdString()},
+    }), [this](const std::string& payload, FalloEfimero fallo) {
+      if (net::jsonGetStr(payload, "evento") == "CODIGO_RECUPERACION_OK") {
+        emit codigoRecuperacionCreado(QString::fromStdString(net::jsonGetStr(payload, "codigo")));
+      } else {
+        emit codigoRecuperacionError(fallo != FalloEfimero::Ninguno
+                                         ? claveDeFallo(fallo)
+                                         : QString::fromStdString(net::jsonGetStr(payload, "mensaje")));
       }
     }, kTimeoutCuentaMs);
   }
@@ -393,10 +509,23 @@ class NetworkClient : public QObject {
     enviarPeticionEfimera(host, puerto, net::buildMsg(net::MsgType::LOGOUT, {
         {"token", token.toStdString()},
     }), [this](const std::string& /*payload*/) {
-      token_.clear();
-      desconectarPresencia();
+      olvidarSesion();
       emit logoutOk();
     });
+  }
+
+  /// La parte de aquí de cerrarSesion(), sin preguntar al servidor: para cuando es él quien
+  /// ya la ha cerrado (sesionCerrada()).
+  Q_INVOKABLE void olvidarSesion() {
+    token_.clear();
+    desconectarPresencia();
+    // Que la próxima cuenta no entre con el nivel, la mesa y el marco de esta.
+    estadisticasCuenta_.clear();
+    loadoutMarco_.clear();
+    temporada_.clear();
+    emit estadisticasCuentaCambiaron();
+    emit loadoutMarcoCambiaron();
+    emit temporadaCambio();
   }
 
   Q_INVOKABLE void cambiarNombreUsuario(const QString& host, quint16 puerto, QString token,
@@ -420,8 +549,12 @@ class NetworkClient : public QObject {
         {"token",           token.toStdString()},
         {"password_actual", passwordActual.toStdString()},
         {"password_nueva",  passwordNueva.toStdString()},
-    }), [this](const std::string& payload) {
+    }), [this, host, puerto](const std::string& payload) {
       if (net::jsonGetStr(payload, "evento") == "PASSWORD_CAMBIADA") {
+        // El servidor ha cortado la presencia de todas las sesiones: esta sigue valiendo.
+        presenciaHost_ = host;
+        presenciaPuerto_ = puerto;
+        reconectarPresencia();
         emit passwordCambiada();
       } else {
         emit passwordError(QString::fromStdString(net::jsonGetStr(payload, "mensaje")));
@@ -515,11 +648,15 @@ class NetworkClient : public QObject {
 
   Q_INVOKABLE void consultarEstadisticas(const QString& host, quint16 puerto, QString token) {
     if (token.isEmpty()) return;
-    enviarPeticionEfimera(host, puerto,
+    consultarCuenta(host, puerto, token,
         net::buildMsg(net::MsgType::CONSULTAR_ESTADISTICAS, {{"token", token.toStdString()}}),
         [this](const std::string& payload) {
+          if (net::jsonGetInt(payload, "sesion_cerrada") == 1) { emit sesionCerrada(); return; }
           QVariantMap m;
           m["esAdmin"] = net::jsonGetInt(payload, "es_admin") != 0;
+          // Un servidor anterior no lo manda: sin la clave, no se ofrece ni se avisa.
+          const std::string codigoEn = net::jsonGetStr(payload, "codigo_recuperacion");
+          if (!codigoEn.empty()) m["codigoRecuperacionEn"] = QString::fromStdString(codigoEn).toLongLong();
           m["xpTotal"] = net::jsonGetInt(payload, "xp_total");
           m["treboles"] = net::jsonGetInt(payload, "treboles");
           m["tieneMarcoBasico"] = net::jsonGetInt(payload, "tiene_marco_basico") != 0;
@@ -584,7 +721,7 @@ class NetworkClient : public QObject {
   /// vacío ni se manda, mismo criterio que consultarEstadisticas().
   Q_INVOKABLE void consultarLogros(const QString& host, quint16 puerto, QString token) {
     if (token.isEmpty()) return;
-    enviarPeticionEfimera(host, puerto,
+    consultarCuenta(host, puerto, token,
         net::buildMsg(net::MsgType::CONSULTAR_LOGROS, {{"token", token.toStdString()}}),
         [this](const std::string& payload) {
           static const QStringList campos = {"codigo", "rareza", "xpRecompensa",
@@ -620,12 +757,16 @@ class NetworkClient : public QObject {
 
   Q_INVOKABLE void consultarTienda(const QString& host, quint16 puerto, QString token) {
     if (token.isEmpty()) return;
-    enviarPeticionEfimera(host, puerto,
-        net::buildMsg(net::MsgType::CONSULTAR_TIENDA, {{"token", token.toStdString()}}),
+    consultarCuenta(host, puerto, token,
+        net::buildMsg(net::MsgType::CONSULTAR_TIENDA, {
+            {"token", token.toStdString()},
+            {"temporadas", "1"},  // este cliente sabe dibujar los objetos de temporada
+        }),
         [this](const std::string& payload) {
           static const QStringList campos = {"codigo", "categoria", "precioTreboles",
                                               "nivelMinimo", "esDeLogro", "poseido",
-                                              "equipado", "nombre", "rareza", "logroNombre"};
+                                              "equipado", "nombre", "rareza", "logroNombre",
+                                              "temporada", "via"};
           emit tiendaActualizada(
               parsearFilasChat(net::jsonGetStr(payload, "tienda"), campos));
         });
@@ -729,9 +870,94 @@ class NetworkClient : public QObject {
     });
   }
 
+  // ── Temporadas (docs/plan-temporadas.md) ──────────────────────────────────
+
+  /// Cómo va la temporada y las ya cerradas. Sin sesión (token vacío) también vale. Deja el
+  /// resultado en la Q_PROPERTY "temporada"; un servidor anterior no contesta y se queda vacía.
+  Q_INVOKABLE void consultarTemporada(const QString& host, quint16 puerto, QString token) {
+    consultarCuenta(host, puerto, token,
+        net::buildMsg(net::MsgType::CONSULTAR_TEMPORADA, {{"token", token.toStdString()}}),
+        [this](const std::string& payload) {
+          const QString tema = QString::fromStdString(net::jsonGetStr(payload, "tema"));
+          if (tema.isEmpty()) return;
+          QVariantMap m;
+          m["tema"] = tema;
+          for (const char* campo : {"min_partidas", "min_rivales", "jugadores", "partidas", "victorias",
+                                    "elo", "rivales", "puesto", "retos", "sin_ver"}) {
+            m[campo] = net::jsonGetInt(payload, campo);
+          }
+          // La cuenta atrás se mide con el reloj de aquí: se guarda cuánto se lleva con el del
+          // servidor, que es quien cierra.
+          const qint64 ahora = QString::fromStdString(net::jsonGetStr(payload, "ahora")).toLongLong();
+          const qint64 desfase = ahora - QDateTime::currentSecsSinceEpoch();
+          m["termina"] = static_cast<double>(
+              QString::fromStdString(net::jsonGetStr(payload, "termina")).toLongLong() - desfase);
+          m["iniciada"] = static_cast<double>(
+              QString::fromStdString(net::jsonGetStr(payload, "iniciada")).toLongLong());
+          QVariantList cerradas;
+          const QStringList filas = QString::fromStdString(net::jsonGetStr(payload, "cerradas"))
+                                        .split(QChar(0x1E), Qt::SkipEmptyParts);
+          for (const QString& fila : filas) {
+            const QStringList c = fila.split(QChar(0x1F));
+            if (c.size() < 9) continue;
+            QVariantMap t;
+            t["id"] = c[0].toInt();
+            t["tema"] = c[1];
+            t["iniciada"] = c[2].toDouble();
+            t["cerrada"] = c[3].toDouble();
+            t["puesto"] = c[4].toInt();
+            t["elo"] = c[5].toInt();
+            t["partidas"] = c[6].toInt();
+            t["jugadores"] = c[7].toInt();
+            t["treboles"] = c[8].toInt();
+            QVariantList podio;
+            for (int i = 9; i + 1 < c.size(); i += 2) {
+              podio.append(QVariantMap{{"nombre", c[i]}, {"elo", c[i + 1].toInt()}});
+            }
+            t["podio"] = podio;
+            cerradas.append(t);
+          }
+          m["cerradas"] = cerradas;
+          temporada_ = m;
+          emit temporadaCambio();
+        });
+  }
+
+  Q_INVOKABLE void marcarTemporadaVista(const QString& host, quint16 puerto, QString token, int id) {
+    enviarPeticionEfimera(host, puerto, net::buildMsg(net::MsgType::MARCAR_TEMPORADA_VISTA, {
+        {"token", token.toStdString()}, {"id", std::to_string(id)},
+    }), [](const std::string&) {});
+  }
+
+  /// @p codigo "temporada_<tema>_<1-5>".
+  Q_INVOKABLE void reclamarRetoTemporada(const QString& host, quint16 puerto, QString token, QString codigo) {
+    enviarPeticionEfimera(host, puerto, net::buildMsg(net::MsgType::RECLAMAR_RETO_TEMPORADA, {
+        {"token", token.toStdString()}, {"codigo", codigo.toStdString()},
+    }), [this, codigo](const std::string& payload) {
+      if (net::jsonGetStr(payload, "evento") == "RETO_TEMPORADA_RECLAMADO") {
+        emit retoTemporadaReclamado(codigo, net::jsonGetInt(payload, "treboles"));
+      } else {
+        emit retoTemporadaError(codigo, payload.empty() ? QStringLiteral("error_conexion_timeout")
+                                                        : QString::fromStdString(net::jsonGetStr(payload, "mensaje")));
+      }
+    });
+  }
+
+  /// @p accion "cerrar" | "fin" (con @p termina en segundos Unix). Solo administradores.
+  Q_INVOKABLE void adminTemporada(const QString& host, quint16 puerto, QString token, QString accion,
+                                  double termina) {
+    enviarPeticionEfimera(host, puerto, net::buildMsg(net::MsgType::ADMIN_TEMPORADA, {
+        {"token", token.toStdString()}, {"accion", accion.toStdString()},
+        {"termina", std::to_string(static_cast<long long>(termina))},
+    }), [this](const std::string& payload) {
+      emit adminTemporadaRespuesta(net::jsonGetStr(payload, "evento") == "ADMIN_TEMPORADA_OK",
+                                   QString::fromStdString(net::jsonGetStr(payload, "mensaje")));
+    });
+  }
+
   Q_INVOKABLE void consultarLoadout(const QString& host, quint16 puerto, QString token) {
     if (token.isEmpty()) return;
-    enviarPeticionEfimera(host, puerto,
+    consultarCuenta(host, puerto, token,
         net::buildMsg(net::MsgType::CONSULTAR_LOADOUT, {{"token", token.toStdString()}}),
         [this](const std::string& payload) {
           QVariantMap m;
@@ -747,6 +973,7 @@ class NetworkClient : public QObject {
           m["reversoCarta"] = QString::fromStdString(net::jsonGetStr(payload, "reverso_carta"));
           m["tapete"] = QString::fromStdString(net::jsonGetStr(payload, "tapete"));
           m["tapeteBorde"] = QString::fromStdString(net::jsonGetStr(payload, "tapete_borde"));
+          m["efectoAllIn"] = QString::fromStdString(net::jsonGetStr(payload, "efecto_allin"));
           loadoutMarco_ = m;
           emit loadoutMarcoCambiaron();
         });
@@ -770,6 +997,21 @@ class NetworkClient : public QObject {
       } else {
         emit adminConcederError(mensaje);
       }
+    });
+  }
+
+  /// Código de un solo uso para quien perdió su contraseña (ver AccountManager).
+  Q_INVOKABLE void adminCodigoRecuperacion(const QString& host, quint16 puerto, QString token,
+                                           QString usernameDestino) {
+    enviarPeticionEfimera(host, puerto, net::buildMsg(net::MsgType::ADMIN_CODIGO_RECUPERACION, {
+        {"token",            token.toStdString()},
+        {"username_destino", usernameDestino.toStdString()},
+    }), [this](const std::string& payload, FalloEfimero fallo) {
+      const bool ok = net::jsonGetStr(payload, "evento") == "ADMIN_CODIGO_OK";
+      emit adminCodigoRespuesta(ok, QString::fromStdString(net::jsonGetStr(payload, "username")),
+                                ok ? QString::fromStdString(net::jsonGetStr(payload, "codigo"))
+                                : fallo != FalloEfimero::Ninguno ? claveDeFallo(fallo)
+                                : QString::fromStdString(net::jsonGetStr(payload, "mensaje")));
     });
   }
 
@@ -864,12 +1106,14 @@ class NetworkClient : public QObject {
         });
   }
 
-  /// Amigos + presencia en vivo (estado: "CONECTADO"/"EN_PARTIDA"/"DESCONECTADO").
+  /// Amigos y qué está haciendo cada uno: "CONECTADO" (en los menús), "EN_PARTIDA", "EN_RETO",
+  /// "CON_BOTS" o "DESCONECTADO". Los cambios posteriores llegan solos: amigoEstadoCambio().
   Q_INVOKABLE void listarAmigos(const QString& host, quint16 puerto) {
     if (token_.isEmpty()) return;
+    const int alPedir = ++ordenPresencia_;
     enviarPeticionEfimera(host, puerto,
-        net::buildMsg(net::MsgType::LISTAR_AMIGOS, {{"token", token_.toStdString()}}),
-        [this](const std::string& payload) {
+        net::buildMsg(net::MsgType::LISTAR_AMIGOS, {{"token", token_.toStdString()}, {"estados", "2"}}),
+        [this, alPedir](const std::string& payload) {
           QVariantList amigos = parsearFilasSocial(
               net::jsonGetStr(payload, "amigos"), {"accountId", "estado", "username"});
           // Personalización de cada amigo (campo "avatares", ver el servidor):
@@ -892,6 +1136,9 @@ class NetworkClient : public QObject {
             for (auto it = av.constBegin(); it != av.constEnd(); ++it) {
               if (it.key() != "accountId") fila.insert(it.key(), it.value());
             }
+            // Un aviso recibido después de pedir la lista es más nuevo que ella.
+            const auto aviso = avisosPresencia_.constFind(fila.value("accountId").toInt());
+            if (aviso != avisosPresencia_.constEnd() && aviso->first > alPedir) fila["estado"] = aviso->second;
             v = fila;
           }
           emit amigosActualizados(amigos);
@@ -901,7 +1148,7 @@ class NetworkClient : public QObject {
   /// Solicitudes de amistad ENTRANTES pendientes.
   Q_INVOKABLE void listarSolicitudesPendientes(const QString& host, quint16 puerto) {
     if (token_.isEmpty()) return;
-    enviarPeticionEfimera(host, puerto,
+    consultarCuenta(host, puerto, token_,
         net::buildMsg(net::MsgType::LISTAR_SOLICITUDES, {{"token", token_.toStdString()}}),
         [this](const std::string& payload) {
           emit solicitudesActualizadas(parsearFilasSocial(
@@ -1047,6 +1294,7 @@ class NetworkClient : public QObject {
           m["acabadoSuperior"] = QString::fromStdString(net::jsonGetStr(payload, "acabado_superior"));
           m["logrosDesbloqueados"] = net::jsonGetInt(payload, "logros_desbloqueados");
           m["logrosTotal"] = net::jsonGetInt(payload, "logros_total");
+          m["podios"] = QString::fromStdString(net::jsonGetStr(payload, "podios"));
           perfilJugador_ = m;
           emit perfilJugadorCambiaron();
         });
@@ -1065,12 +1313,11 @@ class NetworkClient : public QObject {
     consultarFoto(host, puerto, accountId, false);
   }
 
-  /// Pide la foto de @p accountId solo si todavía no se ha pedido ni está
-  /// cacheada -- lo llama cada Avatar que muestra esa cuenta, así que muchas
-  /// vistas a la vez generan una única petición. Sin foto, la respuesta vacía
-  /// también queda cacheada (no se vuelve a pedir).
+  /// La llama cada Avatar que muestra esa cuenta: pide su foto si no se tiene, o pregunta si
+  /// sigue siendo la misma cuando hace rato que no se comprueba (ver fotoAlDia()). Muchas vistas
+  /// a la vez generan una única petición.
   Q_INVOKABLE void pedirFotoSiFalta(int accountId) {
-    if (accountId <= 0 || fotosCache_.contains(accountId) || fotosPendientes_.contains(accountId)) return;
+    if (accountId <= 0 || fotoAlDia(fotosCache_, accountId) || fotosPendientes_.contains(accountId)) return;
     fotosPendientes_.insert(accountId);
     consultarFotoPerfil(QString::fromUtf8(net::SERVER_HOST), net::SERVER_PORT, accountId);
   }
@@ -1082,6 +1329,8 @@ class NetworkClient : public QObject {
   Q_INVOKABLE QString fotoBase64Cacheada(int accountId) const {
     return fotosCache_.value(accountId).value("base64").toString();
   }
+  /// ¿Ha contestado ya el servidor por esta foto? (aunque sea "no tiene").
+  bool tieneFotoPedida(int accountId, bool mesa) const { return (mesa ? fotosMesaCache_ : fotosCache_).contains(accountId); }
   Q_INVOKABLE QString fotoHashCacheada(int accountId) const {
     return fotosCache_.value(accountId).value("hash").toString();
   }
@@ -1094,7 +1343,7 @@ class NetworkClient : public QObject {
     consultarFoto(host, puerto, accountId, true);
   }
   Q_INVOKABLE void pedirFotoMesaSiFalta(int accountId) {
-    if (accountId <= 0 || fotosMesaCache_.contains(accountId) || fotosMesaPendientes_.contains(accountId)) return;
+    if (accountId <= 0 || fotoAlDia(fotosMesaCache_, accountId) || fotosMesaPendientes_.contains(accountId)) return;
     fotosMesaPendientes_.insert(accountId);
     consultarFotoMesa(QString::fromUtf8(net::SERVER_HOST), net::SERVER_PORT, accountId);
   }
@@ -1194,23 +1443,26 @@ class NetworkClient : public QObject {
   }
 
   /**
-   * @brief Abre (si no lo estaba ya) el socket de presencia -- conexión
-   * persistente separada de socket_/enviarPeticionEfimera, que se queda
-   * viva mientras el cliente esté en menús para que otros vean a esta
-   * cuenta como CONECTADO. No-op con invitado (token_ vacío) o si ya hay
-   * una abierta. QML la llama al aterrizar en menús (login/registro, fin
-   * de partida, error de sala, abandonar, reconexión fallida) -- no hay un
-   * único punto de "volver a menús" en este código (~8 sitios distintos
-   * resetean "pantalla"), así que no tiene sentido centralizarlo aquí.
-   * Ver desconectarPresencia() para el camino contrario.
+   * @brief Abre la conexión de presencia: la que hace que te vean en línea y por la que llegan
+   * mensajes, solicitudes, invitaciones y cambios de los amigos.
+   *
+   * Basta con llamarla al entrar en la cuenta. Desde ahí se cuida sola hasta cerrar sesión, en
+   * los menús, en una mesa y también en una partida local: late cada 20 s y, si se cae o el
+   * servidor deja de contestar, vuelve a conectar (vigilarPresencia()). Un corte de red no
+   * siempre cierra el socket: sin el latido, se quedaba "conectada" para siempre sin estarlo.
    */
   Q_INVOKABLE void conectarPresencia(const QString& host, quint16 puerto) {
-    if (token_.isEmpty() || presenciaConectada_) return;
-    presenciaConectada_ = true;
+    if (token_.isEmpty()) return;
+    presenciaHost_ = host;
+    presenciaPuerto_ = puerto;
+    if (presenciaConectada_) return;
+    presenciaLista_ = false;
+    latidoContestado_ = false;
+    esperaLatido_.stop();
 
     if (!presenciaSenalesConectadas_) {
       presenciaSenalesConectadas_ = true;
-      connect(&presenciaSocket_, &QSslSocket::encrypted, this, [this]() {
+      connect(&presenciaSocket_, &SocketRed::encrypted, this, [this]() {
         if (!certificadoValido(&presenciaSocket_)) return;
         net::Message msg = net::buildMsg(net::MsgType::PRESENCIA_CONECTAR,
                                          {{"token", token_.toStdString()}});
@@ -1225,7 +1477,7 @@ class NetworkClient : public QObject {
       // porque, a diferencia de una petición efímera, aquí pueden llegar
       // varios mensajes seguidos antes de que el bucle de eventos procese
       // el primero.
-      connect(&presenciaSocket_, &QSslSocket::readyRead, this, [this]() {
+      connect(&presenciaSocket_, &SocketRed::readyRead, this, [this]() {
         bufferPresencia_ += presenciaSocket_.readAll();
         while (bufferPresencia_.size() >= 4) {
           uint32_t n = qFromBigEndian<uint32_t>(
@@ -1236,14 +1488,44 @@ class NetworkClient : public QObject {
           despacharPushPresencia(payload);
         }
       });
-      connect(&presenciaSocket_, &QSslSocket::disconnected, this,
-              [this]() { presenciaConectada_ = false; bufferPresencia_.clear(); });
-      connect(&presenciaSocket_, &QSslSocket::errorOccurred, this,
-              [this]() { presenciaConectada_ = false; bufferPresencia_.clear(); });
+      connect(&presenciaSocket_, &SocketRed::disconnected, this,
+              [this]() { presenciaCaidaSiCerrada(); });
+      connect(&presenciaSocket_, &SocketRed::errorOccurred, this,
+              [this]() { presenciaCaidaSiCerrada(); });
+      timerPresencia_.setInterval(20000);
+      connect(&timerPresencia_, &QTimer::timeout, this, &NetworkClient::vigilarPresencia);
+      esperaLatido_.setSingleShot(true);
+      esperaLatido_.setInterval(8000);
+      connect(&esperaLatido_, &QTimer::timeout, this, [this]() {
+        // Un servidor anterior no contesta nunca: ahí no hay nada que deducir del silencio.
+        if (latidoContestado_) reconectarPresencia();
+      });
     }
+    timerPresencia_.start();
     presenciaSocket_.abort();
+    presenciaConectada_ = true;  // abort() de una anterior pasa por presenciaCaida()
     bufferPresencia_.clear();  // por si quedaba algo a medio leer de una conexión anterior
     presenciaSocket_.connectToHostEncrypted(host, puerto);
+  }
+
+  /// Qué se está haciendo, para que lo vean los amigos: "" (menús), "mesa", "reto" o "bots".
+  void setActividadPresencia(const QString& actividad) {
+    if (actividad == actividad_) return;
+    actividad_ = actividad;
+    if (presenciaLista_) latir();
+  }
+
+  /// Late, o reconecta si se había caído. La app vuelve del segundo plano por aquí
+  /// (ModoJuegoCoordinador): los temporizadores han estado parados y no se sabe qué queda vivo.
+  void vigilarPresencia() {
+    if (presenciaHost_.isEmpty() || token_.isEmpty()) return;
+    if (!presenciaConectada_) {
+      conectarPresencia(presenciaHost_, presenciaPuerto_);
+    } else if (presenciaLista_) {
+      latir();
+    } else if (++vueltasSinPresencia_ >= 2) {
+      reconectarPresencia();  // lleva más de 20 s intentando entrar
+    }
   }
 
   /// @param canal "sala" (se ve en la sala de espera y también en la
@@ -1324,10 +1606,17 @@ class NetworkClient : public QObject {
   // ── Cuentas de usuario ──────────────────────────────────────────────────
   /// Cuenta creada con éxito -- token_/nombre_ ya están al día
   /// internamente, listos para el próximo conectar()/crearSala()/etc.
-  void registroOk(int accountId, QString username, QString token);
+  /// @param codigo el de recuperación, para enseñarlo: no se puede volver a pedir.
+  void registroOk(int accountId, QString username, QString token, QString codigo);
   void registroError(QString mensaje);
   void loginOk(int accountId, QString username, QString token);
   void loginError(QString mensaje);
+  /// Como loginOk(), tras recuperarPassword(). Su fallo llega por loginError().
+  void recuperacionOk(int accountId, QString username, QString token, QString codigo);
+  void codigoRecuperacionCreado(QString codigo);
+  void codigoRecuperacionError(QString mensaje);
+  /// La sesión abierta ha dejado de valer: se cambió la contraseña en otro sitio.
+  void sesionCerrada();
   /// Respuesta a iniciarSesionConToken() con un token caducado/inválido --
   /// limpiar el token guardado en Settings y quedarse en Inicio/Login.
   void sesionInvalida(QString mensaje);
@@ -1495,7 +1784,8 @@ class NetworkClient : public QObject {
   /// acabadoLateral1:acabadoLateral2:acabadoSuperior;..." -- aparte y no en
   /// rankingCsv para no mover el username (ver CONSULTAR_RANKING en el
   /// servidor); "" con un servidor anterior a la fase 2 del material.
-  void rankingActualizado(QString rankingCsv, QString acabadosCsv);
+  /// @p temporadaCsv la temporada abierta, en orden ("" con un servidor anterior).
+  void rankingActualizado(QString rankingCsv, QString acabadosCsv, QString temporadaCsv);
   /// Avisa de que la propiedad estadisticasCuenta ya está al día --
   /// respuesta a consultarEstadisticas() (las propias). Ver el comentario
   /// largo junto a consultarEstadisticas() para el porqué de un
@@ -1515,6 +1805,13 @@ class NetworkClient : public QObject {
   /// Respuesta a reclamarLogro(): éxito (la recompensa ya está concedida) o error.
   void logroReclamado(QString codigo);
   void logroReclamarError(QString mensaje);
+  /// Push por presencia: un amigo entra, sale o cambia lo que está haciendo (ver listarAmigos()).
+  void amigoEstadoCambio(int accountId, QString estado);
+  /// Push por presencia: un amigo (o esta cuenta, desde otro dispositivo) ha cambiado de foto,
+  /// nombre o aspecto, o acaba de aceptar tu solicitud. Las fotos ya se están pidiendo.
+  void perfilCambiado(int accountId);
+  /// La conexión de presencia acaba de abrirse, por primera vez o tras un corte.
+  void presenciaAbierta();
   /// Push por presencia: alguien te ha enviado una solicitud de amistad.
   void solicitudAmistadRecibida(int fromAccountId, QString fromUsername);
 
@@ -1528,6 +1825,10 @@ class NetworkClient : public QObject {
   /// Avisa de que la propiedad loadoutMarco ya está al día -- mismo
   /// criterio que estadisticasCuentaCambiaron().
   void loadoutMarcoCambiaron();
+  void temporadaCambio();
+  void retoTemporadaReclamado(QString codigo, int treboles);
+  void retoTemporadaError(QString codigo, QString mensaje);
+  void adminTemporadaRespuesta(bool ok, QString mensaje);
   /// Respuesta a reclamarRecompensaReto() -- éxito, con los Tréboles
   /// concedidos (los fija el servidor, nunca el cliente).
   void retoReclamado(QString codigoReto, int treboles);
@@ -1541,6 +1842,8 @@ class NetworkClient : public QObject {
   /// (2026-09-01, ver memoria qt_progression_review_2026_09_01).
   void adminConcederOk(QString mensaje);
   void adminConcederError(QString mensaje);
+  /// @param resultado el código, o la clave del error si no @p ok.
+  void adminCodigoRespuesta(bool ok, QString username, QString resultado);
   /// Respuesta a adminFabricarCuentasPrueba() -- misma herramienta.
   void adminFabricarOk(QString mensaje);
   void adminFabricarError(QString mensaje);
@@ -1718,9 +2021,7 @@ class NetworkClient : public QObject {
     return filas;
   }
 
-  /// Despacha un mensaje llegado por presenciaSocket_ -- solo los 2 tipos
-  /// de push de la Social v1 (ver el framer en conectarPresencia()),
-  /// cualquier otro tipo se ignora.
+  /// Despacha un mensaje llegado por presenciaSocket_. Lo que no conoce, se ignora.
   void despacharPushPresencia(const std::string& payload) {
     net::MsgType tipo = net::strToMsgType(net::jsonGetStr(payload, "type"));
     if (tipo == net::MsgType::MENSAJE_DIRECTO_ENTRANTE) {
@@ -1741,7 +2042,61 @@ class NetworkClient : public QObject {
           QString::fromStdString(net::jsonGetStr(payload, "sala_id")),
           QString::fromStdString(net::jsonGetStr(payload, "codigo")),
           QString::fromStdString(net::jsonGetStr(payload, "nombre_sala")));
+    } else {
+      const std::string evento = net::jsonGetStr(payload, "evento");
+      if (evento == "LATIDO") {
+        latidoContestado_ = true;
+        esperaLatido_.stop();
+      } else if (evento == "AMIGO_ESTADO") {
+        const int accountId = net::jsonGetInt(payload, "account_id");
+        const QString estado = QString::fromStdString(net::jsonGetStr(payload, "estado"));
+        avisosPresencia_.insert(accountId, {++ordenPresencia_, estado});
+        emit amigoEstadoCambio(accountId, estado);
+      } else if (evento == "PERFIL_CAMBIADO") {
+        const int accountId = net::jsonGetInt(payload, "account_id");
+        for (const bool mesa : {false, true}) {
+          if ((mesa ? fotosMesaCache_ : fotosCache_).contains(accountId))
+            consultarFoto(presenciaHost_, presenciaPuerto_, accountId, mesa);
+        }
+        emit perfilCambiado(accountId);
+      } else if (evento == "PRESENCIA_OK") {
+        presenciaLista_ = true;
+        vueltasSinPresencia_ = 0;
+        latir();
+        // Mientras no había conexión pudieron cambiar cosas sin aviso.
+        emit presenciaAbierta();
+      } else if (evento == "PRESENCIA_ERROR") {
+        emit sesionCerrada();
+      }
     }
+  }
+
+  void latir() {
+    const net::Message msg = net::buildMsg(net::MsgType::GAME_EVENT, {
+        {"evento", "LATIDO"}, {"actividad", actividad_.toStdString()}});
+    const uint32_t len = qToBigEndian<uint32_t>(static_cast<uint32_t>(msg.payload.size()));
+    presenciaSocket_.write(reinterpret_cast<const char*>(&len), 4);
+    presenciaSocket_.write(msg.payload.data(), static_cast<qint64>(msg.payload.size()));
+    if (!esperaLatido_.isActive()) esperaLatido_.start();
+  }
+
+  void presenciaCaida() {
+    presenciaConectada_ = false;
+    presenciaLista_ = false;
+    bufferPresencia_.clear();
+    esperaLatido_.stop();
+  }
+
+  /// En la web, el aviso de que se cerró la anterior llega cuando ya se está abriendo la nueva.
+  void presenciaCaidaSiCerrada() {
+    if (presenciaSocket_.state() == QAbstractSocket::UnconnectedState) presenciaCaida();
+  }
+
+  void reconectarPresencia() {
+    presenciaSocket_.abort();
+    presenciaCaida();
+    vueltasSinPresencia_ = 0;
+    conectarPresencia(presenciaHost_, presenciaPuerto_);
   }
 
   void enviarMensaje(const net::Message& msg) {
@@ -1785,12 +2140,19 @@ class NetworkClient : public QObject {
    *   puede seguir usándose; false si NO coincide -- @p sock YA ha sido
    *   abortado por esta función, el llamador no debe seguir usándolo.
    */
-  static bool certificadoValido(QSslSocket* sock) {
+  static bool certificadoValido(SocketRed* sock) {
+#if defined(Q_OS_WASM)
+    // Web: el navegador ya verificó el certificado de la pasarela contra su
+    // CA antes de abrir el WebSocket (wss://). No hay pin que comprobar aquí.
+    Q_UNUSED(sock);
+    return true;
+#else
     QByteArray huella = QCryptographicHash::hash(
         sock->peerCertificate().publicKey().toDer(), QCryptographicHash::Sha256).toHex();
     if (huella == QByteArray(net::SERVER_CERT_PIN_SHA256)) return true;
     sock->abort();
     return false;
+#endif
   }
 
   /**
@@ -1803,14 +2165,77 @@ class NetworkClient : public QObject {
    * @param alRecibir Recibe el payload JSON completo ("" si falló la
    * conexión); construye el signal Qt correspondiente.
    */
+  /// Versión de siempre: al que llama solo le importa el payload. Delega en
+  /// la de abajo descartando el motivo del fallo. Las dos conviven a propósito
+  /// -- migrar los ~45 sitios que no distinguen nada sería ruido.
   void enviarPeticionEfimera(const QString& host, quint16 puerto,
                              const net::Message& msgSaliente,
                              std::function<void(const std::string&)> alRecibir,
                              int timeoutMs = 4000) {
-    auto* sock = new QSslSocket(this);
+    enviarPeticionEfimera(host, puerto, msgSaliente,
+        [alRecibir](const std::string& payload, FalloEfimero) { alRecibir(payload); },
+        timeoutMs);
+  }
+
+  /// ¿Se puede enseñar esta foto sin preguntar? Las de los amigos avisan cuando cambian
+  /// (PERFIL_CAMBIADO); las del resto (ranking, buscador) se vuelven a comprobar pasado un rato.
+  /// Las sembradas de la sesión anterior (sembrarFoto()) no llevan "vista": siempre se piden.
+  static bool fotoAlDia(const QHash<int, QVariantMap>& cache, int accountId) {
+    constexpr qint64 kValidezMs = 2 * 60 * 1000;
+    return QDateTime::currentMSecsSinceEpoch() - cache.value(accountId).value("vista").toLongLong() < kValidezMs;
+  }
+
+  /// Ejecuta @p tarea ya, o en cuanto acabe la animación en curso (setEscenaOcupada()) y de
+  /// una en una: procesar una respuesta (rehacer la tienda, la vitrina...) ocupa el hilo que
+  /// mueve la interfaz, y a mitad de una animación es un tirón.
+  void entregar(std::function<void()> tarea) {
+    if (!escenaOcupada_ && pendientes_.isEmpty()) { tarea(); return; }
+    pendientes_.append(std::move(tarea));
+    if (!escenaOcupada_) timerPendientes_.start();
+  }
+
+  /// Consulta de solo lectura que se repite si no hay respuesta (al segundo, a los 3 y a
+  /// los 8). Al entrar se piden muchas cosas a la vez y basta con que una se pierda para
+  /// jugar sin tu mesa o sin tu marco. Sin @p sigueValiendo se rinde ahí y @p alRecibir
+  /// recibe ""; con él insiste cada 15 s mientras diga que sí.
+  void consultarConReintentos(const QString& host, quint16 puerto, const net::Message& msgSaliente,
+                              std::function<void(const std::string&)> alRecibir,
+                              std::function<bool()> sigueValiendo = {}, int intento = 0) {
+    static constexpr int kEsperasMs[] = {1000, 3000, 8000, 15000};
+    enviarPeticionEfimera(host, puerto, msgSaliente,
+        [this, host, puerto, msgSaliente, alRecibir, sigueValiendo, intento](const std::string& payload) {
+          if (!payload.empty() || (intento >= 3 && !sigueValiendo)) { alRecibir(payload); return; }
+          QTimer::singleShot(kEsperasMs[std::min(intento, 3)], this,
+              [this, host, puerto, msgSaliente, alRecibir, sigueValiendo, intento]() {
+                if (sigueValiendo && !sigueValiendo()) return;
+                consultarConReintentos(host, puerto, msgSaliente, alRecibir, sigueValiendo, intento + 1);
+              });
+        },
+        intento == 0 ? 4000 : kTimeoutCuentaMs);
+  }
+
+  /// Lo mismo para los datos de la cuenta de @p token, hasta que lleguen: un corte largo
+  /// también se recupera solo. Sin respuesta NO llama a @p alRecibir: se conserva lo que
+  /// había, en vez de darlo por vacío (que además borraba la copia para jugar sin conexión).
+  /// Deja de insistir si se cierra la sesión o si se vuelve a pedir lo mismo.
+  void consultarCuenta(const QString& host, quint16 puerto, const QString& token,
+                       const net::Message& msgSaliente,
+                       std::function<void(const std::string&)> alRecibir) {
+    const int tipo = static_cast<int>(msgSaliente.tipo);
+    const int turno = ++ultimaConsultaCuenta_[tipo];
+    consultarConReintentos(host, puerto, msgSaliente,
+        [alRecibir](const std::string& payload) { if (!payload.empty()) alRecibir(payload); },
+        [this, token, tipo, turno]() { return token == token_ && ultimaConsultaCuenta_.value(tipo) == turno; });
+  }
+
+  void enviarPeticionEfimera(const QString& host, quint16 puerto,
+                             const net::Message& msgSaliente,
+                             std::function<void(const std::string&, FalloEfimero)> alRecibir,
+                             int timeoutMs = 4000) {
+    auto* sock = new SocketRed(this);
     // Ver el comentario grande de certificadoValido() -- VerifyNone antes
     // de conectar, en vez de sslErrors()/ignoreSslErrors(), backend-agnóstico.
-    sock->setPeerVerifyMode(QSslSocket::VerifyNone);
+    sock->setPeerVerifyMode(SocketRed::VerifyNone);
     auto buffer = std::make_shared<QByteArray>();
     // Evita que alRecibir() se dispare dos veces (p. ej. el timeout de
     // abajo Y un errorOccurred casi simultáneo al hacer sock->abort()).
@@ -1818,27 +2243,33 @@ class NetworkClient : public QObject {
     // encrypted(), no connected(): connected() solo confirma el TCP
     // crudo -- mandar el mensaje ahí sería mandarlo antes de que el
     // *handshake* TLS termine.
-    connect(sock, &QSslSocket::encrypted, sock, [sock, msgSaliente]() {
+    connect(sock, &SocketRed::encrypted, sock, [sock, msgSaliente]() {
       if (!certificadoValido(sock)) return;
       uint32_t len = qToBigEndian<uint32_t>(static_cast<uint32_t>(msgSaliente.payload.size()));
       sock->write(reinterpret_cast<const char*>(&len), 4);
       sock->write(msgSaliente.payload.data(), static_cast<qint64>(msgSaliente.payload.size()));
     });
-    connect(sock, &QSslSocket::readyRead, sock, [sock, buffer, alRecibir, respondido]() {
+    connect(sock, &SocketRed::readyRead, sock, [this, sock, buffer, alRecibir, respondido]() {
       *buffer += sock->readAll();
       if (buffer->size() < 4) return;
       uint32_t n = qFromBigEndian<uint32_t>(
           reinterpret_cast<const uchar*>(buffer->constData()));
       if (buffer->size() < static_cast<int>(4 + n)) return;
       std::string payload(buffer->constData() + 4, n);
-      if (!*respondido) { *respondido = true; alRecibir(payload); }
+      if (!*respondido) {
+        *respondido = true;
+        entregar([alRecibir, payload]() { alRecibir(payload, FalloEfimero::Ninguno); });
+      }
       sock->disconnectFromHost();
     });
-    connect(sock, &QSslSocket::errorOccurred, sock, [sock, alRecibir, respondido]() {
-      if (!*respondido) { *respondido = true; alRecibir(""); }  // fallo silencioso: quien llama decide qué mostrar con un payload vacío
+    connect(sock, &SocketRed::errorOccurred, sock, [sock, alRecibir, respondido]() {
+      // Fallo silencioso: quien llama decide qué mostrar. El payload vacío se
+      // mantiene por compatibilidad con la versión de un solo parámetro, y el
+      // motivo dice que fue la RED, no un plazo agotado.
+      if (!*respondido) { *respondido = true; alRecibir("", FalloEfimero::ErrorDeRed); }
       sock->deleteLater();
     });
-    connect(sock, &QSslSocket::disconnected, sock, &QObject::deleteLater);
+    connect(sock, &SocketRed::disconnected, sock, &QObject::deleteLater);
     // Timeout explícito -- sin esto, connectToHost() contra una IP
     // inalcanzable de verdad (p. ej. la IP de Tailscale tras apagar la
     // VPN, sin RST ni ICMP de vuelta) se queda colgado lo que tarde el
@@ -1853,7 +2284,7 @@ class NetworkClient : public QObject {
     QTimer::singleShot(timeoutMs, sock, [sock, alRecibir, respondido]() {
       if (*respondido) return;
       *respondido = true;
-      alRecibir("");
+      alRecibir("", FalloEfimero::SinRespuesta);
       sock->abort();
     });
     sock->connectToHostEncrypted(host, puerto);
@@ -2040,20 +2471,30 @@ class NetworkClient : public QObject {
   /// caché, el pendiente y la señal de respuesta.
   void consultarFoto(const QString& host, quint16 puerto, int accountId, bool mesa) {
     if (accountId <= 0) return;
-    enviarPeticionEfimera(host, puerto,
+    // Con el hash de la que ya se tiene, el servidor solo manda la imagen si es otra.
+    const QString conocido = (mesa ? fotosMesaCache_ : fotosCache_).value(accountId).value("hash").toString();
+    consultarConReintentos(host, puerto,
         net::buildMsg(net::MsgType::CONSULTAR_FOTO_PERFIL, {
             {"account_id", std::to_string(accountId)},
             {"tipo", mesa ? "mesa" : "perfil"},
+            {"hash_conocido", conocido.toStdString()},
         }),
         [this, accountId, mesa](const std::string& payload) {
           (mesa ? fotosMesaPendientes_ : fotosPendientes_).remove(accountId);
-          // Sin respuesta (red caída o lenta) no se cachea nada: la próxima
-          // vez que se pida, se vuelve a intentar.
+          // Sin respuesta ni reintentando no se cachea nada: la próxima vez que
+          // se pida, se vuelve a intentar.
           if (payload.empty()) return;
+          auto& cache = mesa ? fotosMesaCache_ : fotosCache_;
+          const qint64 ahora = QDateTime::currentMSecsSinceEpoch();
+          if (net::jsonGetStr(payload, "sin_cambios") == "1") {
+            cache[accountId]["vista"] = ahora;
+            return;
+          }
           QVariantMap m;
+          m["vista"] = ahora;
           m["base64"] = QString::fromStdString(net::jsonGetStr(payload, "imagen_base64"));
           m["hash"] = QString::fromStdString(net::jsonGetStr(payload, "hash"));
-          (mesa ? fotosMesaCache_ : fotosCache_).insert(accountId, m);
+          cache.insert(accountId, m);
           ++fotosCambios_;
           emit fotoPerfilActualizada(accountId);
         });
@@ -2079,7 +2520,7 @@ class NetworkClient : public QObject {
   void subirFoto(const QString& host, quint16 puerto, const QString& token,
                  const QString& imagenBase64, bool mesa, int slot = 0) {
     // Más margen que el 4 s por defecto: la imagen viaja en base64 y el
-    // servidor espera la moderación de Claude antes de contestar.
+    // servidor espera a que se revise antes de contestar (25 s como mucho).
     enviarPeticionEfimera(host, puerto,
         net::buildMsg(net::MsgType::SUBIR_FOTO_PERFIL, {
             {"token", token.toStdString()},
@@ -2146,15 +2587,12 @@ class NetworkClient : public QObject {
     ajustes.sync();
   }
 
-  /// Contrapartida de conectarPresencia() -- cierra el socket de presencia
-  /// si estaba abierto. Se llama internamente (no desde QML) en cada punto
-  /// donde deja de tener sentido seguir anunciándose CONECTADO: al empezar
-  /// CUALQUIER conexión nueva de sala/partida (iniciarConexionConMensaje(),
-  /// porque a partir de ahí la presencia pasa a EN_PARTIDA vía el propio
-  /// asiento en el servidor) y al cerrar sesión (cerrarSesion()).
+  /// Contrapartida de conectarPresencia(): al cerrar sesión, y ya no vuelve sola.
   void desconectarPresencia() {
-    presenciaConectada_ = false;
+    timerPresencia_.stop();
+    presenciaHost_.clear();
     presenciaSocket_.abort();
+    presenciaCaida();
   }
 
   /**
@@ -2168,11 +2606,6 @@ class NetworkClient : public QObject {
   void iniciarConexionConMensaje(const QString& host, quint16 puerto,
                                  QString nombre, net::Message primerMensaje) {
     marcarEspectador(false);
-    // A partir de aquí la presencia (si la cuenta es real) la lleva el
-    // propio asiento en el servidor (EN_PARTIDA, ver PresenceRegistry) --
-    // el socket de presencia de menús ya no pinta nada mientras dure esta
-    // sesión de sala/partida.
-    desconectarPresencia();
     nombre_ = nombre;
     hostGuardado_ = host;
     puertoGuardado_ = puerto;
@@ -2215,7 +2648,7 @@ class NetworkClient : public QObject {
     // encrypted(), no connected(): connected() solo confirma el TCP
     // crudo -- el resto de este bloque (reconexión, primer mensaje...)
     // no debe correr hasta que el *handshake* TLS termine de verdad.
-    connect(&socket_, &QSslSocket::encrypted, this, [this]() {
+    connect(&socket_, &SocketRed::encrypted, this, [this]() {
       if (!certificadoValido(&socket_)) return;
       buffer_.clear();
       esperandoHeader_ = true;
@@ -2282,7 +2715,7 @@ class NetworkClient : public QObject {
       }
     });
 
-    connect(&socket_, &QSslSocket::errorOccurred, this, [this]() {
+    connect(&socket_, &SocketRed::errorOccurred, this, [this]() {
       if (reconectando_) {
         // Este intento concreto (con o sin TCP ya establecido) acaba de
         // fallar -- limpiar el flag de "esperando confirmación" para que
@@ -2311,7 +2744,7 @@ class NetworkClient : public QObject {
     timerVigilancia_.setInterval(5000);
     connect(&timerVigilancia_, &QTimer::timeout, this, [this]() { vigilarConexion(); });
     timerVigilancia_.start();
-    connect(&socket_, &QSslSocket::readyRead, this, [this]() {
+    connect(&socket_, &SocketRed::readyRead, this, [this]() {
       buffer_ += socket_.readAll();  // todo lo que ha llegado se ACUMULA aquí
 
       while (true) {
@@ -2810,7 +3243,7 @@ class NetworkClient : public QObject {
   QByteArray buffer_;
   bool esperandoHeader_ = true;
   uint32_t longitudEsperada_ = 0;
-  QSslSocket socket_;
+  SocketRed socket_;
 
   int plazoVotoMs_ = 0;
   int manosDisputadasFinal_ = 0;
@@ -2818,6 +3251,7 @@ class NetworkClient : public QObject {
   QString mejorManoJugadorFinal_;
   QString eliminacionesFinalCsv_;
   QVariantMap estadisticasCuenta_;
+  QVariantMap temporada_;     ///< Ver consultarTemporada().
   QVariantMap loadoutMarco_;  ///< Fase 5 del sistema de progresión -- ver consultarLoadout().
   QVariantMap perfilJugador_;  ///< Perfil de OTRA cuenta -- ver el comentario del Q_PROPERTY.
   /// Fotos de avatar cacheadas por accountId ({"base64":..., "hash":...}) --
@@ -2826,6 +3260,11 @@ class NetworkClient : public QObject {
   QHash<int, QVariantMap> fotosCache_;
   int fotosCambios_ = 0;  ///< Ver la Q_PROPERTY fotosCambios.
   bool esEspectador_ = false;  ///< Ver la Q_PROPERTY esEspectador.
+  bool escenaOcupada_ = false;
+  QList<std::function<void()>> pendientes_;  ///< Respuestas a la espera -- ver entregar().
+  QTimer timerPendientes_;                   ///< Las reparte, una por fotograma.
+  QTimer topeEscena_;                        ///< Por si nadie avisa de que terminó.
+  QHash<int, int> ultimaConsultaCuenta_;  ///< Por tipo de mensaje -- ver consultarCuenta().
   QSet<int> fotosPendientes_;  ///< Cuentas con una petición de foto en vuelo.
   /// Caché de la foto de MESA por accountId, mismo formato que fotosCache_.
   QHash<int, QVariantMap> fotosMesaCache_;
@@ -2841,13 +3280,21 @@ class NetworkClient : public QObject {
   }
 
   // ── Social: socket de presencia ──────────────────────────────────────
-  // Conexión persistente SEPARADA de socket_ (la de sala/partida) -- ver
-  // conectarPresencia()/desconectarPresencia(). presenciaConectada_ cubre
-  // tanto "ya conectada" como "conectando ahora mismo", para que llamar a
-  // conectarPresencia() varias veces seguidas (QML no tiene un único punto
-  // de "volver a menús") no apile intentos.
-  QSslSocket presenciaSocket_;
+  // Conexión persistente SEPARADA de socket_ (la de sala/partida) -- ver conectarPresencia().
+  // presenciaConectada_ cubre también "conectando ahora mismo"; presenciaLista_, que el
+  // servidor ya la ha aceptado.
+  SocketRed presenciaSocket_;
   bool presenciaConectada_ = false;
+  bool presenciaLista_ = false;
+  bool latidoContestado_ = false;  ///< Este servidor contesta a los latidos.
+  int vueltasSinPresencia_ = 0;
+  QString presenciaHost_;  ///< Vacío = no hay presencia que mantener.
+  quint16 presenciaPuerto_ = 0;
+  QString actividad_;
+  int ordenPresencia_ = 0;  ///< Ordena los avisos de estado y las peticiones de lista.
+  QHash<int, QPair<int, QString>> avisosPresencia_;  ///< Último aviso por cuenta.
+  QTimer timerPresencia_;
+  QTimer esperaLatido_;
   bool presenciaSenalesConectadas_ = false;  // connect() de presenciaSocket_ solo una vez
   QByteArray bufferPresencia_;  ///< Framer de MENSAJE_DIRECTO_ENTRANTE/INVITACION_SALA_ENTRANTE.
 };

@@ -6,14 +6,13 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    width: Math.min(340 * Tema.escala, (parent ? parent.width : 340) - 40 * Tema.escala)
+    width: Math.min(320 * Tema.escala, (parent ? parent.width : 320) - 40 * Tema.escala)
     padding: 18 * Tema.escala
 
     property string codigo: "destello"
@@ -39,12 +38,6 @@ Popup {
         popup.open();
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
         width: popup.availableWidth
@@ -57,8 +50,8 @@ Popup {
             text: popup.nombre
             color: Tema.colorTexto
             font.family: Tema.fuenteElegante
+            font.pixelSize: 22 * Tema.escala
             font.bold: true
-            font.pixelSize: 17 * Tema.escala
         }
 
         Text {
@@ -66,7 +59,7 @@ Popup {
             horizontalAlignment: Text.AlignHCenter
             text: Idioma.t("popup_color_ficha_titulo")
             color: Tema.colorTextoTenue
-            font.pixelSize: 13 * Tema.escala
+            font.pixelSize: 15 * Tema.escala
         }
 
         Row {

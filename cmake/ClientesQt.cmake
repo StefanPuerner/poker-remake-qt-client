@@ -96,6 +96,43 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             list(APPEND ICONOS_ACABADO assets/iconos/${icono}_${metal}.png)
         endforeach()
     endforeach()
+    # Temporadas: lo que comparten los dos clientes y los bancos. Las imágenes de piezas/ y los
+    # t_*_reverso.png salen de TemporadasTest --hornear (ver temporadas-test/Hornear.qml).
+    set(TEMPORADAS_PIEZAS Temporadas MarcoTemporada EfectosMarco TituloTemporada AuraGanador
+        DecoracionPoker TapeteTemporada EfectoAllIn PiezaTemporada)
+    list(TRANSFORM TEMPORADAS_PIEZAS PREPEND src/client-qt/qml/ OUTPUT_VARIABLE TEMPORADAS_QML)
+    list(TRANSFORM TEMPORADAS_QML APPEND .qml)
+    list(TRANSFORM TEMPORADAS_PIEZAS PREPEND src/client-qt/qml-mobile/ OUTPUT_VARIABLE TEMPORADAS_QML_MOVIL)
+    list(TRANSFORM TEMPORADAS_QML_MOVIL APPEND .qml)
+    set(TEMPORADAS_QML_BANCO ${TEMPORADAS_QML})
+    list(FILTER TEMPORADAS_QML_BANCO EXCLUDE REGEX "PiezaTemporada")
+    set_source_files_properties(src/client-qt/qml/Temporadas.qml src/client-qt/qml-mobile/Temporadas.qml
+        PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+    set(TEMPORADAS_IMAGENES
+        assets/temporadas/texturas/oxido_variante_b.jpg
+        assets/temporadas/texturas/hielo_ice001.jpg
+        assets/temporadas/texturas/hielo_normal.jpg
+        assets/temporadas/texturas/placa_diamante.jpg
+        assets/temporadas/texturas/placa_normal.jpg)
+    foreach(tema origen fuego hielo rayo)
+        list(APPEND TEMPORADAS_IMAGENES assets/temporadas/piezas/marco_${tema}.png)
+        foreach(puesto 1 2 3)
+            list(APPEND TEMPORADAS_IMAGENES assets/temporadas/piezas/placa_${tema}_${puesto}.png)
+        endforeach()
+        if(NOT tema STREQUAL "origen")
+            list(APPEND TEMPORADAS_IMAGENES assets/iconos/t_${tema}_reverso.png)
+        endif()
+    endforeach()
+    # Los bancos ya cogen assets/iconos entero: sin esto, los reversos irían dos veces.
+    set(TEMPORADAS_IMAGENES_BANCO ${TEMPORADAS_IMAGENES})
+    list(FILTER TEMPORADAS_IMAGENES_BANCO EXCLUDE REGEX "^assets/iconos/")
+    # Sin DEFINES en ningún sitio, así que todos los targets comparten el mismo .qsb.
+    set(TEMPORADAS_SHADERS
+        assets/temporadas/shaders/llama.frag
+        assets/temporadas/shaders/llama_carta.frag
+        assets/temporadas/shaders/mesa_tema.frag
+        assets/temporadas/shaders/allin_fuego.frag)
+
     # Políticas explícitas de qt_add_qml_module (silencian avisos de CMake):
     # QTP0001 = usar el prefijo de recursos por defecto ':/qt/qml/'.
     # QTP0004 = no exigir qmldir manual por cada subcarpeta con .qml.
@@ -154,6 +191,7 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
     # Idioma.qml -- traducción de la interfaz (ver docs/plan-idiomas.md),
     # mismo motivo de singleton que Tema.qml justo arriba.
     set_source_files_properties(src/client-qt/qml/Tema.qml
+                                 src/client-qt/qml/EstadoOverlays.qml
                                  src/client-qt/qml/Idioma.qml PROPERTIES
         QT_QML_SINGLETON_TYPE TRUE
     )
@@ -167,39 +205,43 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
         URI PokerQuick
         VERSION 1.0
         QML_FILES
+            ${TEMPORADAS_QML}
             src/client-qt/qml/Main.qml
+            src/client-qt/qml/PantallaSalas.qml
             src/client-qt/qml/Tema.qml
             src/client-qt/qml/Idioma.qml
             src/client-qt/qml/Carta.qml
+            src/client-qt/qml/ReversoCarta.qml
             src/client-qt/qml/PaloIcono.qml
             src/client-qt/qml/Tapete.qml
             src/client-qt/qml/FichasVolando.qml
             src/client-qt/qml/RepartoVolando.qml
-            src/client-qt/qml/CartaFlip.qml
             src/client-qt/qml/BrilloCarta.qml
             src/client-qt/qml/BancoSonidos.qml
             src/client-qt/qml/IconoFicha.qml
             src/client-qt/qml/IconoTrebol.qml
             src/client-qt/qml/IconoOjo.qml
             src/client-qt/qml/Asiento.qml
-            src/client-qt/qml/AsientoMini.qml
             src/client-qt/qml/Mesa.qml
             src/client-qt/qml/Interruptor.qml
-            src/client-qt/qml/SelectorPildoras.qml
             src/client-qt/qml/BotonContorno.qml
+            src/client-qt/qml/PuntoAviso.qml
             src/client-qt/qml/BotonRelleno.qml
-            # Relieve compartido (2026-09-09) -- ver MarcoHueco.qml para
-            # el porqué: sobre un panel con textura de fieltro, un
-            # contorno de 1px no separa nada.
             src/client-qt/qml/MarcoHueco.qml
+            src/client-qt/qml/MarcadorMesa.qml
+            src/client-qt/qml/ArcoTiempo.qml
+            src/client-qt/qml/SaldoTreboles.qml
+            src/client-qt/qml/BotonIcono.qml
+            src/client-qt/qml/IconoLinea.qml
+            src/client-qt/qml/Superficie.qml
+            src/client-qt/qml/AroMetal.qml
+            src/client-qt/qml/FichaApuesta.qml
+            src/client-qt/qml/Deslizador.qml
             src/client-qt/qml/MarcoRelieve.qml
             src/client-qt/qml/CampoTexto.qml
-            src/client-qt/qml/PanelVoto.qml
-            src/client-qt/qml/TarjetaReveal.qml
             src/client-qt/qml/BarraSuperior.qml
             src/client-qt/qml/ChatBox.qml
-            src/client-qt/qml/PanelLateral.qml
-            src/client-qt/qml/RielNavegacion.qml
+            src/client-qt/qml/ListaMensajes.qml
             src/client-qt/qml/Proximamente.qml
             src/client-qt/qml/SelectorSegmentado.qml
             src/client-qt/qml/Avatar.qml
@@ -212,18 +254,59 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             src/client-qt/qml/TarjetaCasino.qml
             src/client-qt/qml/EtiquetaInfo.qml
             src/client-qt/qml/BannerVersionNueva.qml
-            src/client-qt/qml/AnilloNivel.qml
             src/client-qt/qml/PopupInvitarAmigos.qml
             src/client-qt/qml/BannerInvitacionSala.qml
             src/client-qt/qml/PopupSeleccionCarta.qml
             src/client-qt/qml/PopupAcabado.qml
-            src/client-qt/qml/PopupTemas.qml
             src/client-qt/qml/PopupTapete.qml
             src/client-qt/qml/PopupPalo.qml
             src/client-qt/qml/PopupSonidos.qml
             src/client-qt/qml/CajaTitulo.qml
             src/client-qt/qml/PopupFuncionalidadesAdmin.qml
+            src/client-qt/qml/AccionesPartida.qml
+            src/client-qt/qml/AvisoError.qml
+            src/client-qt/qml/BarraProgreso.qml
+            src/client-qt/qml/CabeceraPopup.qml
+            src/client-qt/qml/CabeceraPullRefrescar.qml
+            src/client-qt/qml/CampoDatos.qml
+            src/client-qt/qml/CampoEmergente.qml
+            src/client-qt/qml/CartaMenu.qml
+            src/client-qt/qml/EsperaFotogramas.qml
+            src/client-qt/qml/CasillaNumero.qml
+            src/client-qt/qml/ChuletaFlotante.qml
+            src/client-qt/qml/ControlesPartida.qml
+            src/client-qt/qml/EntradaCantidad.qml
+            src/client-qt/qml/Escaparate.qml
+            src/client-qt/qml/EstadoOverlays.qml
+            src/client-qt/qml/FilaAjuste.qml
+            src/client-qt/qml/FondoPagina.qml
+            src/client-qt/qml/IndicadorFino.qml
+            src/client-qt/qml/MesaMini.qml
+            src/client-qt/qml/PanelAjustes.qml
+            src/client-qt/qml/PanelExtension.qml
+            src/client-qt/qml/PanelPartida.qml
+            src/client-qt/qml/PantallaAcceso.qml
+            src/client-qt/qml/PantallaAmigos.qml
+            src/client-qt/qml/PantallaCuenta.qml
+            src/client-qt/qml/PantallaFin.qml
+            src/client-qt/qml/PantallaInicio.qml
+            src/client-qt/qml/PantallaLobby.qml
+            src/client-qt/qml/PantallaRanking.qml
+            src/client-qt/qml/PantallaRetos.qml
+            src/client-qt/qml/PantallaTemporada.qml
+            src/client-qt/qml/CodigoRecuperacion.qml
+            src/client-qt/qml/PantallaSinCuenta.qml
+            src/client-qt/qml/PantallaVacia.qml
+            src/client-qt/qml/PopupConfirmarAbandono.qml
+            src/client-qt/qml/PopupDatosCuenta.qml
+            src/client-qt/qml/PopupRoyal.qml
+            src/client-qt/qml/Portada.qml
+            src/client-qt/qml/RachaSemanal.qml
+            src/client-qt/qml/SelectorNumerico.qml
+            src/client-qt/qml/VeloReconexion.qml
+            src/client-qt/qml/VistaChatDirecto.qml
         RESOURCES
+            ${TEMPORADAS_IMAGENES}
             # EB Garamond (SIL Open Font License) empaquetada con el binario:
             # los nombres de fuente del sistema ("Georgia", "Palatino"...) no
             # son fiables entre plataformas (no existen en Linux/Android), así
@@ -373,10 +456,19 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
     # engañoso (sin el .qsb la interfaz no sale con banding, sale
     # rota) y además inalcanzable en la práctica: el bloque entero
     # desaparecía antes de llegar a él.
+    qt_add_shaders(PokerClientQt "pokerclientqt_temporadas"
+        PREFIX "/qt/qml/PokerQuick"
+        FILES ${TEMPORADAS_SHADERS}
+    )
     qt_add_shaders(PokerClientQt "pokerclientqt_shaders"
         PREFIX "/qt/qml/PokerQuick"
         FILES
             assets/shaders/dither.frag
+            # Mesa (paño + canto en una pasada), tiempo del turno y marco de
+            # metal de los avatares.
+            assets/shaders/mesa.frag
+            assets/shaders/arco.frag
+            assets/shaders/aro_metal.frag
     )
 
     target_include_directories(PokerClientQt PRIVATE include)
@@ -400,7 +492,8 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             PROPERTIES COMPILE_OPTIONS -Wno-variadic-macro-arguments-omitted)
     endif()
     target_compile_definitions(PokerClientQt PRIVATE POKER_APP_VERSION="${POKER_APP_VERSION_STRING}"
-                                                 POKER_TORNEOS=$<BOOL:${POKER_TORNEOS}>)
+                                                 POKER_TORNEOS=$<BOOL:${POKER_TORNEOS}>
+                                                 POKER_WEB_CON_HILOS=$<BOOL:${POKER_WEB_HILOS}>)
 
     # Sonido de la mesa y aviso de "tu turno" — Multimedia es un módulo ADICIONAL de Qt6 (no viene
     # con Quick) y lo necesitan los DOS clientes (BancoSonidos.qml importa QtMultimedia; el móvil
@@ -410,8 +503,13 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
     # de él: un componente obligatorio que falta en aquel deja Qt6_FOUND en falso y el bloque
     # entero desaparece en silencio (ver la nota de ShaderTools al principio); así, si falta, el
     # configure dice qué módulo falta.
-    find_package(Qt6 REQUIRED COMPONENTS Multimedia)
-    target_link_libraries(PokerClientQt PRIVATE Qt6::Multimedia)
+    # En la web no se enlaza: va un sustituto sin audio (POKER_WEB_AUDIO_SUSTITUTO,
+    # bloque más abajo) -- el kit de un solo hilo no trae el módulo y con el
+    # multihilo el módulo real congela la página. Ver cmake/Comun.cmake.
+    if(NOT POKER_WEB_AUDIO_SUSTITUTO)
+        find_package(Qt6 REQUIRED COMPONENTS Multimedia)
+        target_link_libraries(PokerClientQt PRIVATE Qt6::Multimedia)
+    endif()
 
     message(STATUS "Qt6 Quick encontrado — PokerClientQt disponible")
 
@@ -528,30 +626,38 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
         VERSION 1.0
         NO_CACHEGEN
         QML_FILES
+            ${TEMPORADAS_QML_MOVIL}
             src/client-qt/qml-mobile/Main.qml
+            src/client-qt/qml-mobile/PantallaSalas.qml
             src/client-qt/qml-mobile/Tema.qml
             src/client-qt/qml-mobile/Idioma.qml
             src/client-qt/qml-mobile/EstadoOverlays.qml
             src/client-qt/qml-mobile/BotonContorno.qml
+            src/client-qt/qml-mobile/PuntoAviso.qml
             src/client-qt/qml-mobile/BotonRelleno.qml
             # Ver el comentario gemelo de PokerClientQt más arriba.
-            src/client-qt/qml-mobile/IconoLupa.qml
             src/client-qt/qml-mobile/IconoOjo.qml
             src/client-qt/qml-mobile/MarcoHueco.qml
+            src/client-qt/qml-mobile/MarcadorMesa.qml
+            src/client-qt/qml-mobile/ArcoTiempo.qml
+            src/client-qt/qml-mobile/SaldoTreboles.qml
+            src/client-qt/qml-mobile/BotonIcono.qml
+            src/client-qt/qml-mobile/IconoLinea.qml
+            src/client-qt/qml-mobile/Superficie.qml
+            src/client-qt/qml-mobile/AroMetal.qml
+            src/client-qt/qml-mobile/FichaApuesta.qml
+            src/client-qt/qml-mobile/Deslizador.qml
             src/client-qt/qml-mobile/MarcoRelieve.qml
-            src/client-qt/qml-mobile/CampoTexto.qml
             src/client-qt/qml-mobile/TecladoNumerico.qml
             src/client-qt/qml-mobile/CampoEmergente.qml
             src/client-qt/qml-mobile/SelectorNumerico.qml
             src/client-qt/qml-mobile/Interruptor.qml
-            src/client-qt/qml-mobile/SelectorPildoras.qml
             src/client-qt/qml-mobile/BarraSuperior.qml
-            src/client-qt/qml-mobile/IconoAjustes.qml
-            src/client-qt/qml-mobile/IconoChuleta.qml
             src/client-qt/qml-mobile/CabeceraPullRefrescar.qml
-            src/client-qt/qml-mobile/AsientoMini.qml
             src/client-qt/qml-mobile/ChatBox.qml
+            src/client-qt/qml-mobile/ListaMensajes.qml
             src/client-qt/qml-mobile/Carta.qml
+            src/client-qt/qml-mobile/ReversoCarta.qml
             src/client-qt/qml-mobile/PaloIcono.qml
             src/client-qt/qml-mobile/Tapete.qml
             src/client-qt/qml-mobile/FichasVolando.qml
@@ -564,11 +670,43 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             src/client-qt/qml-mobile/Avatar.qml
             src/client-qt/qml-mobile/Asiento.qml
             src/client-qt/qml-mobile/Mesa.qml
-            src/client-qt/qml-mobile/CajonPartida.qml
-            src/client-qt/qml-mobile/PanelVoto.qml
-            src/client-qt/qml-mobile/TarjetaReveal.qml
+            src/client-qt/qml-mobile/AccionesPartida.qml
+            src/client-qt/qml-mobile/ControlesPartida.qml
+            src/client-qt/qml-mobile/PanelPartida.qml
+            src/client-qt/qml-mobile/EntradaCantidad.qml
+            src/client-qt/qml-mobile/IndicadorFino.qml
+            src/client-qt/qml-mobile/PopupConfirmarAbandono.qml
             src/client-qt/qml-mobile/ChuletaFlotante.qml
-            src/client-qt/qml-mobile/RielNavegacion.qml
+            src/client-qt/qml-mobile/Portada.qml
+            src/client-qt/qml-mobile/PanelExtension.qml
+            src/client-qt/qml-mobile/CasillaNumero.qml
+            src/client-qt/qml-mobile/CabeceraPopup.qml
+            src/client-qt/qml-mobile/FilaAjuste.qml
+            src/client-qt/qml-mobile/PanelAjustes.qml
+            src/client-qt/qml-mobile/PantallaLobby.qml
+            src/client-qt/qml-mobile/PantallaFin.qml
+            src/client-qt/qml-mobile/VeloReconexion.qml
+            src/client-qt/qml-mobile/PantallaRanking.qml
+            src/client-qt/qml-mobile/PantallaAmigos.qml
+            src/client-qt/qml-mobile/PantallaSinCuenta.qml
+            src/client-qt/qml-mobile/PantallaCuenta.qml
+            src/client-qt/qml-mobile/PopupDatosCuenta.qml
+            src/client-qt/qml-mobile/BarraProgreso.qml
+            src/client-qt/qml-mobile/PantallaRetos.qml
+            src/client-qt/qml-mobile/PantallaTemporada.qml
+            src/client-qt/qml-mobile/CodigoRecuperacion.qml
+            src/client-qt/qml-mobile/RachaSemanal.qml
+            src/client-qt/qml-mobile/Escaparate.qml
+            src/client-qt/qml-mobile/PantallaInicio.qml
+            src/client-qt/qml-mobile/PantallaAcceso.qml
+            src/client-qt/qml-mobile/CampoDatos.qml
+            src/client-qt/qml-mobile/FondoPagina.qml
+            src/client-qt/qml-mobile/CartaMenu.qml
+            src/client-qt/qml-mobile/EsperaFotogramas.qml
+            src/client-qt/qml-mobile/MesaMini.qml
+            src/client-qt/qml-mobile/PopupRoyal.qml
+            src/client-qt/qml-mobile/AvisoError.qml
+            src/client-qt/qml-mobile/PantallaVacia.qml
             src/client-qt/qml-mobile/Proximamente.qml
             src/client-qt/qml-mobile/SelectorSegmentado.qml
             src/client-qt/qml-mobile/VistaChatDirecto.qml
@@ -584,14 +722,13 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             src/client-qt/qml-mobile/BannerInvitacionSala.qml
             src/client-qt/qml-mobile/BannerVersionNueva.qml
             src/client-qt/qml-mobile/CajaTitulo.qml
-            src/client-qt/qml-mobile/AnilloNivel.qml
             src/client-qt/qml-mobile/PopupSeleccionCarta.qml
             src/client-qt/qml-mobile/PopupAcabado.qml
-            src/client-qt/qml-mobile/PopupTemas.qml
             src/client-qt/qml-mobile/PopupTapete.qml
             src/client-qt/qml-mobile/PopupPalo.qml
             src/client-qt/qml-mobile/PopupSonidos.qml
         RESOURCES
+            ${TEMPORADAS_IMAGENES}
             # Mismo motivo que PokerClientQt más arriba -- se quedó fuera
             # al principio, sin darse cuenta: sin esto, Tema.fuenteElegante
             # nunca se resuelve (el FontLoader apunta a un recurso que no
@@ -750,6 +887,10 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
     # engañoso (sin el .qsb la interfaz no sale con banding, sale
     # rota) y además inalcanzable en la práctica: el bloque entero
     # desaparecía antes de llegar a él.
+    qt_add_shaders(PokerClientMobile "pokerclientmobile_temporadas"
+        PREFIX "/qt/qml/PokerQuickMobile"
+        FILES ${TEMPORADAS_SHADERS}
+    )
     qt_add_shaders(PokerClientMobile "pokerclientmobile_shaders"
         PREFIX "/qt/qml/PokerQuickMobile"
         # Grano de 2 píxeles físicos en vez de 1 (2026-09-10): con la
@@ -759,6 +900,9 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
         DEFINES "TAMANO_GRANO=2.0"
         FILES
             assets/shaders/dither.frag
+            assets/shaders/mesa.frag
+            assets/shaders/arco.frag
+            assets/shaders/aro_metal.frag
         # Nombre de salida PROPIO, obligatorio desde que esta variante lleva
         # otro DEFINES: qt_add_shaders escribe en
         # ${CMAKE_CURRENT_BINARY_DIR}/.qsb/<nombre> -- por DIRECTORIO, no por
@@ -771,18 +915,70 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
         # carga "dither_movil.frag.qsb".
         OUTPUTS
             assets/shaders/dither_movil.frag.qsb
+            assets/shaders/mesa_movil.frag.qsb
+            assets/shaders/arco_movil.frag.qsb
+            assets/shaders/aro_metal_movil.frag.qsb
     )
 
     target_include_directories(PokerClientMobile PRIVATE include)
     # Ver el comentario gemelo en PokerClientQt más arriba.
     target_link_libraries(PokerClientMobile PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network PokerNetClient PokerEngine)
     # Sonidos de la mesa: ver la nota de Multimedia en PokerClientQt más arriba.
-    target_link_libraries(PokerClientMobile PRIVATE Qt6::Multimedia)
+    if(NOT POKER_WEB_AUDIO_SUSTITUTO)
+        target_link_libraries(PokerClientMobile PRIVATE Qt6::Multimedia)
+    endif()
+
+    # Cliente web (Qt for WebAssembly, ver docs/plan-cliente-web.md): un
+    # navegador no abre sockets TCP, así que la red de NetworkClient va por
+    # un WebSocket seguro (include/net-qt/TransporteWeb.hpp, que SÓLO se
+    # compila con Q_OS_WASM). Ese header tiene Q_OBJECT y AUTOMOC solo lo
+    # ve si está listado aquí. Solo en la build de Emscripten: el resto de
+    # plataformas no cambian nada.
+    if(EMSCRIPTEN)
+        find_package(Qt6 REQUIRED COMPONENTS WebSockets)
+        foreach(destino_web PokerClientQt PokerClientMobile)
+            target_sources(${destino_web} PRIVATE include/net-qt/TransporteWeb.hpp)
+            target_link_libraries(${destino_web} PRIVATE Qt6::WebSockets)
+            # Puente de audio al <audio> del navegador (ver el bloque del
+            # sustituto de QtMultimedia más abajo). Tiene Q_OBJECT, así que va
+            # listado para que AUTOMOC lo vea; los dos main lo publican como
+            # propiedad de contexto "audioWeb".
+            target_sources(${destino_web} PRIVATE src/client-web/multimedia/AudioWeb.hpp
+                                                  # "paginaWeb": pantalla completa del navegador.
+                                                  src/client-web/multimedia/PaginaWeb.hpp)
+            target_include_directories(${destino_web} PRIVATE src/client-web/multimedia)
+        endforeach()
+    endif()
+
+    # Audio de la web SIN QtMultimedia (ver docs/plan-cliente-web.md): el módulo
+    # QtMultimedia que importan Main.qml y los bancos de sonido lo aporta aquí un
+    # sustituto con la misma API (src/client-web/multimedia/SoundEffect.qml) que
+    # toca por el <audio> del navegador (AudioWeb.hpp). Va con URI QtMultimedia
+    # para que "import QtMultimedia" lo resuelva sin tocar ningún QML. Se registra
+    # en los DOS kits de WASM (POKER_WEB_AUDIO=OFF, ver cmake/Comun.cmake); con
+    # POKER_WEB_AUDIO=ON este bloque NO debe registrarse -- dos módulos con el
+    # mismo URI se pisarían.
+    # Qt solo admite un módulo QML por target, así que el sustituto es una
+    # biblioteca aparte que enlazan los dos clientes.
+    if(POKER_WEB_AUDIO_SUSTITUTO)
+        add_library(PokerWebMultimedia STATIC)
+        set_target_properties(PokerWebMultimedia PROPERTIES AUTOMOC ON)
+        qt_add_qml_module(PokerWebMultimedia
+            URI QtMultimedia
+            VERSION 1.0
+            NO_PLUGIN
+            QML_FILES src/client-web/multimedia/SoundEffect.qml
+        )
+        foreach(destino_web PokerClientQt PokerClientMobile)
+            target_link_libraries(${destino_web} PRIVATE PokerWebMultimedia)
+        endforeach()
+    endif()
     target_compile_options(PokerClientMobile PRIVATE ${POKER_WARN_FLAGS})
     # POKER_CLIENTE_MOVIL: el enlace de descarga de Ajustes da siempre el APK
     # en este cliente, también en un PC -- ver VersionChecker::urlDescarga().
     target_compile_definitions(PokerClientMobile PRIVATE POKER_APP_VERSION="${POKER_APP_VERSION_STRING}"
                                                      POKER_TORNEOS=$<BOOL:${POKER_TORNEOS}>
+                                                     POKER_WEB_CON_HILOS=$<BOOL:${POKER_WEB_HILOS}>
                                                      POKER_CLIENTE_MOVIL=1)
 
     # ── OpenSSL para Android (rama feature/red-segura) ─────────────────────
@@ -821,8 +1017,8 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
     #  Tema.qml y Avatar.qml de qml/ (mismo fichero, mismo URI de origen)
     #  para que los colores/proporciones sean EXACTAMENTE los reales, no
     #  una aproximación aparte que se pueda desincronizar.
-    if(NOT ANDROID AND NOT IOS)
-        set_source_files_properties(src/client-qt/qml/Tema.qml PROPERTIES
+    if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN)
+        set_source_files_properties(src/client-qt/qml/Tema.qml src/client-qt/qml/Idioma.qml PROPERTIES
             QT_QML_SINGLETON_TYPE TRUE
         )
         qt_add_executable(AvatarTest
@@ -833,10 +1029,14 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             URI PokerAvatarTest
             VERSION 1.0
             QML_FILES
+                ${TEMPORADAS_QML_BANCO}
                 src/client-qt/avatar-test/Main.qml
+                src/client-qt/qml/Idioma.qml
                 src/client-qt/qml/Tema.qml
                 src/client-qt/qml/Avatar.qml
+                src/client-qt/qml/AroMetal.qml
                 src/client-qt/qml/Carta.qml
+                src/client-qt/qml/ReversoCarta.qml
                 src/client-qt/qml/PaloIcono.qml
                 src/client-qt/qml/Tapete.qml
         )
@@ -850,23 +1050,126 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
         file(GLOB TAPETES_BANCO RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/tapetes/*.png)
         qt_add_resources(AvatarTest "avatartest_iconos"
             PREFIX "/qt/qml/PokerQuick"
-            FILES ${ICONOS_BANCO} ${TAPETES_BANCO}
+            FILES ${ICONOS_BANCO} ${TAPETES_BANCO} ${TEMPORADAS_IMAGENES_BANCO}
         )
         if(TARGET Qt6::ShaderTools)
+            qt_add_shaders(AvatarTest "avatartest_temporadas"
+                PREFIX "/qt/qml/PokerQuick"
+                FILES ${TEMPORADAS_SHADERS}
+            )
             qt_add_shaders(AvatarTest "avatartest_shaders"
                 PREFIX "/qt/qml/PokerQuick"
                 FILES
                     assets/shaders/dither.frag
+                    assets/shaders/mesa.frag
+                    assets/shaders/arco.frag
+                    assets/shaders/aro_metal.frag
             )
         endif()
         target_link_libraries(AvatarTest PRIVATE Qt6::Quick Qt6::QuickControls2)
         message(STATUS "AvatarTest disponible (banco de pruebas de marcos y cosméticos)")
+
+        # Solo si están sus RECURSOS. Ojo con lo que se comprueba aquí: el repo
+        # público refleja src/client-qt ENTERO (scripts/sincronizar_repo_publico.sh),
+        # así que allí sí existe temporadas-test/main.cpp -- lo que NO existe es
+        # assets/temporadas/ (no está en la lista de directorios de ese script).
+        # Comprobar el main.cpp dejaba pasar la guarda en el público y el build
+        # moría en el qt_add_shaders de más abajo, con los .frag ausentes. La
+        # comprobación tiene que ser sobre lo que de verdad falta allí.
+        if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/temporadas/shaders/llama.frag)
+            # ── TemporadasTest — banco de exposición de las temporadas (lote del
+            #  podio, objetos temporales, aura y mesa por tema). Igual que
+            #  AvatarTest: solo escritorio, sin red, nunca entra en el juego.
+            #  Datos y propuesta base: docs/temas-temporada-recursos.md.
+            qt_add_executable(TemporadasTest
+                src/client-qt/temporadas-test/main.cpp
+            )
+            set_target_properties(TemporadasTest PROPERTIES AUTOMOC ON)
+            # El riel real de la mesa (Tapete.qml) y su Tema: mismo fichero que el
+            # cliente, como AvatarTest, para copiar su forma y su madera.
+            set_source_files_properties(src/client-qt/qml/Tema.qml src/client-qt/qml/Idioma.qml PROPERTIES
+                QT_QML_SINGLETON_TYPE TRUE
+            )
+            qt_add_qml_module(TemporadasTest
+                URI PokerTemporadasTest
+                VERSION 1.0
+                QML_FILES
+                    src/client-qt/temporadas-test/Main.qml
+                    src/client-qt/temporadas-test/Hornear.qml
+                    src/client-qt/temporadas-test/MarcoFuente.qml
+                    src/client-qt/temporadas-test/ReversoFuente.qml
+                    ${TEMPORADAS_QML_BANCO}
+                    src/client-qt/qml/Tema.qml
+                    src/client-qt/qml/Tapete.qml
+                    src/client-qt/qml/Idioma.qml
+                    src/client-qt/qml/Superficie.qml
+                    src/client-qt/qml/MarcoHueco.qml
+                    src/client-qt/qml/MarcoRelieve.qml
+                    src/client-qt/qml/AroMetal.qml
+                    src/client-qt/qml/Avatar.qml
+                    src/client-qt/qml/BarraSuperior.qml
+                    src/client-qt/qml/BarraProgreso.qml
+                    src/client-qt/qml/BotonIcono.qml
+                    src/client-qt/qml/BotonRelleno.qml
+                    src/client-qt/qml/BotonContorno.qml
+                    src/client-qt/qml/PuntoAviso.qml
+                    src/client-qt/qml/SelectorSegmentado.qml
+                    src/client-qt/qml/SaldoTreboles.qml
+                    src/client-qt/qml/IconoLinea.qml
+                    src/client-qt/qml/IconoTrebol.qml
+                    src/client-qt/qml/IconoFicha.qml
+                    src/client-qt/qml/ReversoCarta.qml
+                    src/client-qt/qml/PaloIcono.qml
+                RESOURCES
+                    assets/fonts/EBGaramond.ttf
+            )
+            # Iconos de los temas (scripts/generar_iconos.sh temporadas). Solo
+            # para este banco: no entran en los clientes.
+            file(GLOB ICONOS_TEMPORADAS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
+                assets/temporadas/iconos/*.png assets/temporadas/particulas/*.png
+                assets/temporadas/texturas/*.jpg assets/temporadas/texturas/*.png
+                assets/temporadas/mascara_circulo.png assets/temporadas/mascara_anillo.png
+                assets/temporadas/mascara_borde.png assets/temporadas/mascara_riel_pildora.png
+                assets/temporadas/mascara_carta.png)
+            if(ICONOS_TEMPORADAS)
+                qt_add_resources(TemporadasTest "temporadastest_iconos"
+                    PREFIX "/qt/qml/PokerTemporadasTest"
+                    FILES ${ICONOS_TEMPORADAS}
+                )
+            endif()
+            if(TARGET Qt6::ShaderTools)
+                qt_add_shaders(TemporadasTest "temporadastest_shaders"
+                    PREFIX "/qt/qml/PokerTemporadasTest"
+                    FILES assets/temporadas/shaders/riel_fuego.frag
+                          assets/temporadas/shaders/riel_relieve.frag
+                )
+            endif()
+            # Tapete.qml pide sus maderas y el dithering por ruta absoluta bajo
+            # /qt/qml/PokerQuick, igual que AvatarTest.
+            file(GLOB TAPETES_REALES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/tapetes/*.png)
+            qt_add_resources(TemporadasTest "temporadastest_tapetes_reales"
+                PREFIX "/qt/qml/PokerQuick"
+                FILES ${TAPETES_REALES} ${TEMPORADAS_IMAGENES}
+            )
+            if(TARGET Qt6::ShaderTools)
+                qt_add_shaders(TemporadasTest "temporadastest_dither"
+                    PREFIX "/qt/qml/PokerQuick"
+                    FILES assets/shaders/dither.frag assets/shaders/mesa.frag assets/shaders/aro_metal.frag
+                )
+                qt_add_shaders(TemporadasTest "temporadastest_temporadas"
+                    PREFIX "/qt/qml/PokerQuick"
+                    FILES ${TEMPORADAS_SHADERS}
+                )
+            endif()
+            target_link_libraries(TemporadasTest PRIVATE Qt6::Quick Qt6::QuickControls2)
+            message(STATUS "TemporadasTest disponible (exposición de temporadas)")
+        endif()
     endif()
 
     # ── AnimTest -- banco de pruebas de sonidos y animaciones de la mesa
     #  (ver docs/plan-animaciones-partida.md): se afinan AQUÍ, aislados de
     #  la partida, antes de integrarlos. Solo escritorio, como AvatarTest.
-    if(NOT ANDROID AND NOT IOS)
+    if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN)
         set_source_files_properties(src/client-qt/qml/Tema.qml src/client-qt/qml/Idioma.qml PROPERTIES
             QT_QML_SINGLETON_TYPE TRUE
         )
@@ -879,6 +1182,7 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             URI PokerAnimTest
             VERSION 1.0
             QML_FILES
+                ${TEMPORADAS_QML_BANCO}
                 src/client-qt/anim-test/Main.qml
                 src/client-qt/anim-test/EscenaMesa.qml
                 src/client-qt/qml/BancoSonidos.qml
@@ -886,9 +1190,17 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
                 src/client-qt/qml/Idioma.qml
                 # La mesa REAL (no una imitación): lo que se pule aquí es lo que se integra.
                 src/client-qt/qml/Mesa.qml
+                src/client-qt/qml/Superficie.qml
+                src/client-qt/qml/BotonContorno.qml
+                src/client-qt/qml/PuntoAviso.qml
+                src/client-qt/qml/IconoLinea.qml
+                src/client-qt/qml/ArcoTiempo.qml
+                src/client-qt/qml/MarcadorMesa.qml
                 src/client-qt/qml/Asiento.qml
                 src/client-qt/qml/Avatar.qml
+                src/client-qt/qml/AroMetal.qml
                 src/client-qt/qml/Carta.qml
+                src/client-qt/qml/ReversoCarta.qml
                 src/client-qt/qml/PaloIcono.qml
                 src/client-qt/qml/Tapete.qml
                 src/client-qt/qml/IconoFicha.qml
@@ -902,13 +1214,20 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
         file(GLOB TAPETES_ANIM RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/tapetes/*.png)
         qt_add_resources(AnimTest "animtest_iconos"
             PREFIX "/qt/qml/PokerQuick"
-            FILES ${ICONOS_ANIM} ${TAPETES_ANIM}
+            FILES ${ICONOS_ANIM} ${TAPETES_ANIM} ${TEMPORADAS_IMAGENES_BANCO}
         )
         if(TARGET Qt6::ShaderTools)
+            qt_add_shaders(AnimTest "animtest_temporadas"
+                PREFIX "/qt/qml/PokerQuick"
+                FILES ${TEMPORADAS_SHADERS}
+            )
             qt_add_shaders(AnimTest "animtest_shaders"
                 PREFIX "/qt/qml/PokerQuick"
                 FILES
                     assets/shaders/dither.frag
+                    assets/shaders/mesa.frag
+                    assets/shaders/arco.frag
+                    assets/shaders/aro_metal.frag
             )
         endif()
         target_link_libraries(AnimTest PRIVATE Qt6::Quick Qt6::QuickControls2)
@@ -928,7 +1247,7 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
     #  ciclo bloqueante GUI<->motor no se queda colgado -- Qt6::Core basta
     #  (sin Quick/QML, no hay nada que dibujar). SOLO escritorio (dev tool),
     #  mismo motivo que AvatarTest.
-    if(NOT ANDROID AND NOT IOS)
+    if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN)
         find_package(Qt6 REQUIRED COMPONENTS Core)
         add_executable(LocalOfflineSmokeTest
             src/client-qt/local-offline-smoke-test/main.cpp

@@ -1,74 +1,60 @@
-// ChatBox.qml — chat con burbujas: las tuyas a la derecha (con un tinte
-// dorado), las de los demás a la izquierda — como cualquier chat de
-// mensajería. Extraído de Main.qml. Usado tal cual en el Lobby (no hay
-// historial que mostrar todavía, solo chat) — en Partida, PanelLateral
-// tiene su propia caja con pestañas historial/chat en vez de reusar esto.
+// ChatBox.qml — mismo chat de burbujas del cliente de escritorio.
+// Caso "frecuente" del punto 2 del plan de diseño móvil: NO usa
+// CampoEmergente (sería un popup por cada mensaje, muy incómodo) — en su
+// lugar se traslada a sí mismo hacia arriba cuando el teclado del sistema
+// aparece, atado a Qt.inputMethod.keyboardRectangle, para que el campo de
+// entrada y los últimos mensajes queden siempre por encima. El botón
+// Enviar ya usa BotonRelleno (tacto: pressed) y el campo respeta
+// Tema.tamanoMinTactil.
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-Rectangle {
+Superficie {
+    tipo: "panel"
     id: cajaChat
     property var modelo
     property string miNombre
-    // Antes "ventana.chatActive" — un id como "ventana" solo es visible
-    // dentro de su propio fichero, así que quien instancie esto ahora
-    // pasa el valor explícitamente.
     required property bool activo
     // Quien instancia esto decide A DÓNDE va el mensaje (chat de sala vía
     // redcliente.enviarChat(), o un chat directo vía
     // redcliente.enviarMensajeDirecto() -- ver VistaChatDirecto.qml) --
-    // ChatBox ya no llama a la red directamente, solo hace el eco local
-    // en "modelo" (igual para los dos casos) y emite esta señal.
+    // mismo cambio que en escritorio (ver ChatBox.qml de qml/).
     signal enviar(string texto)
     visible: activo
-    width: 340 * Tema.escala
-    height: 460 * Tema.escala
+    width: 300 * Tema.escala
+    height: 320 * Tema.escala
     radius: 8 * Tema.escala
-    border.width: 1
-    border.color: Qt.rgba(0, 0, 0, 0.3)
-    gradient: Gradient {
-        GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.4) }
-        GradientStop { position: 1.0; color: Tema.colorPanel }
-    }
-    // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-    layer.enabled: true
-    layer.effect: ShaderEffect {
-        property variant source
-        property real amplitud: 30.0
-        fragmentShader: "qrc:/qt/qml/PokerQuick/assets/shaders/dither.frag.qsb"
-    }
 
-    ListView {
+    // Ver cabecera: sube la caja entera cuando el teclado tapa el campo de
+    // entrada. Sin verificar todavía contra un teclado de Android real
+    // (keyboardRectangle solo se puede probar de verdad en el dispositivo,
+    // ver Parte 7 del plan — verificación).
+    // qmllint disable missing-property
+    // Qt.inputMethod es la API real de Qt (QInputMethod), pero qmllint no
+    // conoce su tipo estático — "missing-property" aquí es un falso
+    // positivo conocido, no un error real.
+    property real ocultoPorTeclado: (textoChat.activeFocus && Qt.inputMethod.keyboardRectangle.height > 0)
+                                     ? Qt.inputMethod.keyboardRectangle.height : 0
+    // qmllint enable missing-property
+    Behavior on ocultoPorTeclado { NumberAnimation { duration: 150 } }
+    transform: Translate { y: -cajaChat.ocultoPorTeclado }
+
+    ListaMensajes {
+        id: listaBurbujas
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: filaEntrada.top
         anchors.margins: 10 * Tema.escala
         anchors.bottomMargin: 8 * Tema.escala
-        // "BottomToTop" parecía la opción obvia para un chat, pero con
-        // append() (mensaje nuevo = índice más alto) hace justo lo
-        // contrario de lo que parece: apila los índices crecientes
-        // hacia ARRIBA, así que el mensaje más nuevo acababa en lo alto
-        // de la lista. El orden normal (de arriba abajo) + moverse al
-        // final es lo que de verdad da "los nuevos entran por abajo".
         spacing: 8 * Tema.escala
-        clip: true
         model: cajaChat.modelo
-        // Sin esto, un mensaje nuevo se añade al modelo pero la vista se
-        // queda mirando donde estaba — hay que decirle explícitamente
-        // que se mueva al final cada vez que cambia el número de
-        // elementos. "Qt.callLater" en vez de llamarlo directo: en el
-        // mismo instante en que cambia "count" el elemento nuevo
-        // todavía no ha terminado de crearse/medirse, así que
-        // posicionar ya mismo deja fuera justo el último — hay que
-        // esperar un "tick" a que termine el ciclo actual.
-        onCountChanged: Qt.callLater(positionViewAtEnd)
         delegate: Item {
             required property string autor
             required property string mensaje
             property bool esPropio: autor === cajaChat.miNombre
-            width: ListView.view.width
+            width: listaBurbujas.width
             height: columnaBurbuja.height
 
             // Medidor invisible, sin wrap ni restricción de ancho -- ver
@@ -83,42 +69,62 @@ Rectangle {
                 id: medidor
                 visible: false
                 text: mensaje
-                font.pixelSize: 13 * Tema.escala
+                textFormat: Text.PlainText
+                // Ver el comentario largo en main-mobile.cpp: la fuente de emoji NUNCA va
+                // en la fuente por defecto de la app (rompía los dígitos en toda la app),
+                // solo aquí -- este Text sí puede recibir un emoji de verdad tecleado por
+                // otro jugador. QML no expone font.families (no es una Q_PROPERTY de
+                // QFont), y no se puede combinar `font: x` con `font.pixelSize: y` en el
+                // mismo Item -- por eso el tamaño se pide ya puesto desde C++.
+                font.pixelSize: 15 * Tema.escala; font.family: Tema.fuenteElegante
             }
 
             Column {
                 id: columnaBurbuja
-                // Burbuja propia pegada a la derecha, ajena a la
-                // izquierda — un Item normal sí admite esto (no es hijo
-                // directo de un Row/Column con reglas de posicionador).
                 x: esPropio ? parent.width - width : 0
                 width: Math.min(medidor.implicitWidth + 24 * Tema.escala, parent.width * 0.8)
                 spacing: 2 * Tema.escala
 
                 Text {
                     text: esPropio ? Idioma.t("yo_chat") : autor
-                    color: Tema.colorTextoMuyTenue
-                    font.pixelSize: 10 * Tema.escala
+                    color: Tema.colorTextoTenue
+                    font.pixelSize: 13 * Tema.escala
                 }
                 Rectangle {
                     width: parent.width
                     height: textoBurbuja.implicitHeight + 16 * Tema.escala
                     radius: 12 * Tema.escala
-                    color: esPropio ? Qt.rgba(0.75, 0.56, 0.24, 0.18) : Tema.colorTapete
-                    border.width: esPropio ? 1 : 0
-                    border.color: Tema.colorAccent
+                    color: esPropio ? Tema.conAlfa(Tema.colorAccent, 0.22) : Tema.conAlfa(Tema.colorTexto, 0.10)
+                    border.width: 1
+                    border.color: Tema.conAlfa(Tema.colorAccent, esPropio ? 0.75 : 0.22)
                     Text {
                         id: textoBurbuja
                         anchors.fill: parent
                         anchors.margins: 8 * Tema.escala
                         text: mensaje
+                        textFormat: Text.PlainText
                         color: Tema.colorTexto
-                        font.pixelSize: 13 * Tema.escala
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
+                        // Ver el comentario en main-mobile.cpp y en "medidor" arriba.
+                        font.pixelSize: 15 * Tema.escala; font.family: Tema.fuenteElegante
                     }
                 }
             }
         }
+    }
+
+    Text {
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: -filaEntrada.height / 2
+        width: parent.width - 40 * Tema.escala
+        visible: cajaChat.modelo ? cajaChat.modelo.count === 0 : true
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        text: Idioma.t("chat_vacio")
+        color: Tema.colorTextoTenue
+        font.pixelSize: 16 * Tema.escala
+        font.italic: true
+        font.family: Tema.fuenteElegante
     }
 
     Row {
@@ -132,40 +138,32 @@ Rectangle {
         TextField {
             id: textoChat
             width: parent.width - botonEnviar.width - parent.spacing
-            height: 44 * Tema.escala
+            height: Tema.tactil
             color: Tema.colorTexto
-            font.pixelSize: 13 * Tema.escala
-            // El estilo Material anima el placeholder hacia una
-            // "etiqueta flotante" arriba del campo al enfocar/escribir
-            // — con nuestro borde dibujado a mano se solapa en vez de
-            // apartarse. Más simple que perseguir esa animación:
-            // ocultar el placeholder en cuanto hay foco o texto.
-            placeholderText: (activeFocus || text.length > 0) ? "" : Idioma.t("placeholder_mensaje_chat")
+            font.pixelSize: 15 * Tema.escala
+            // Ver CampoEmergente.qml: sin esto, borrar una letra solo
+            // retrocedía el cursor sin borrarla de verdad.
+            inputMethodHints: Qt.ImhNoPredictiveText
+            placeholderText: activeFocus || length > 0 ? "" : (activeFocus || text.length > 0) ? "" : Idioma.t("placeholder_mensaje_chat")
             placeholderTextColor: Tema.colorTextoTenue
             background: MarcoHueco {
                 radius: 8 * Tema.escala
                 activo: textoChat.activeFocus
             }
-            // Antes había que Tab + Espacio hasta "Enviar" tras escribir
-            // — Enter manda el mensaje directamente, igual que en móvil.
             onAccepted: botonEnviar.clicked()
         }
         BotonRelleno {
             id: botonEnviar
-            height: 44 * Tema.escala
+            height: Tema.tactil
             text: Idioma.t("boton_enviar")
             onClicked: {
-                // Con Enter ahora enviando directamente (ver arriba), un
-                // Enter en el campo vacío ya no debe mandar un mensaje en
-                // blanco -- antes esto no hacía falta porque llegar hasta
-                // aquí exigía Tab + Espacio a propósito.
                 if (textoChat.text.length === 0) return;
                 cajaChat.enviar(textoChat.text);
                 cajaChat.modelo.append({
                     autor: cajaChat.miNombre,
                     mensaje: textoChat.text,
                     hora: Qt.formatTime(new Date(), "hh:mm")
-                });  // eco local
+                });
                 textoChat.text = "";
             }
         }

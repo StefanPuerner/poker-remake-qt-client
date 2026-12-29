@@ -7,14 +7,16 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    width: Math.min(320 * Tema.escala, (parent ? parent.width : 320) - 32 * Tema.escala)
+    width: Math.min(520 * Tema.escala, (parent ? parent.width : 520) - 32 * Tema.escala)
     padding: 14 * Tema.escala
+    // Para que la lista de Amigos enseñe lo último que has escrito tú.
+    onClosed: redcliente.listarResumenChats(servidorHost, servidorPuerto)
 
     property int accountId: -1
     property string username: ""
@@ -66,57 +68,32 @@ Popup {
         }
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 10 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
         spacing: 8 * Tema.escala
 
-        Column {
-            width: parent.width
-            spacing: 3 * Tema.escala
-            Text {
-                width: parent.width
-                text: popup.username
-                color: Tema.colorTexto
-                font.bold: true
-                font.pixelSize: 13 * Tema.escala
-            }
-            Row {
-                spacing: 5 * Tema.escala
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 7 * Tema.escala
-                    height: 7 * Tema.escala
-                    radius: width / 2
-                    color: popup.estado === "CONECTADO" ? "#7FAE7A"
-                           : popup.estado === "EN_PARTIDA" ? Tema.colorAccent
-                           : Tema.colorTextoMuyTenue
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: popup.estado === "CONECTADO" ? Idioma.t("estado_conectado")
-                          : popup.estado === "EN_PARTIDA" ? Idioma.t("estado_en_partida")
-                          : Idioma.t("estado_desconectado")
-                    color: Tema.colorTextoTenue
-                    font.pixelSize: 10 * Tema.escala
-                }
-            }
+        CabeceraPopup {
+            id: cabecera
+            width: popup.availableWidth
+            texto: popup.username
+            onCerrar: popup.close()
         }
-
+        Text {
+            id: estadoAmigo
+            text: Idioma.presencia(popup.estado)
+            color: Idioma.enLinea(popup.estado) ? Tema.colorOroTexto : Tema.colorTextoTenue
+            font.pixelSize: 14.5 * Tema.escala
+            font.family: Tema.fuenteElegante
+        }
         ChatBox {
-            width: 292 * Tema.escala
-            height: 340 * Tema.escala
+            sombra: false
+            fuerzaHilo: 0.18
+            width: popup.availableWidth
+            height: Math.min(420 * Tema.escala, (popup.parent ? popup.parent.height : 420) - 24 * Tema.escala - 2 * popup.padding - cabecera.height - estadoAmigo.height - 16 * Tema.escala)
             activo: true
             modelo: modeloConversacion
             miNombre: popup.miUsername
-            onEnviar: (texto) => {
-                redcliente.enviarMensajeDirecto(popup.servidorHost, popup.servidorPuerto, popup.accountId, texto);
-            }
+            onEnviar: (texto) => redcliente.enviarMensajeDirecto(popup.servidorHost, popup.servidorPuerto, popup.accountId, texto)
         }
     }
 }

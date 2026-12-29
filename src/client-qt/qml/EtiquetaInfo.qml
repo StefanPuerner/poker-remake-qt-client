@@ -13,18 +13,18 @@ Column {
         spacing: 8 * Tema.escala
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            // Se parte en líneas dentro del ancho que deja el botón "i".
-            // Ocupa solo su texto: el "i" va pegado a la etiqueta, no al interruptor.
-            width: Math.min(implicitWidth, raiz.width - (raiz.detalle !== "" ? 26 * Tema.escala : 0))
+            // Ocupa solo su texto (sin pasarse del ancho que deja el botón "i"), así
+            // el "i" va pegado al final de la etiqueta y el hueco queda antes del interruptor.
+            width: Math.min(implicitWidth, raiz.width - (raiz.detalle !== "" ? 30 * Tema.escala : 0))
             wrapMode: Text.WordWrap
             text: raiz.etiqueta
             color: Tema.colorTextoTenue
-            font.pixelSize: 13 * Tema.escala
+            font.pixelSize: 15 * Tema.escala
         }
         Rectangle {
             visible: raiz.detalle !== ""
             anchors.verticalCenter: parent.verticalCenter
-            width: 18 * Tema.escala
+            width: 22 * Tema.escala
             height: width
             radius: width / 2
             color: "transparent"
@@ -34,7 +34,7 @@ Column {
                 anchors.centerIn: parent
                 text: "i"
                 font.bold: true
-                font.pixelSize: 11 * Tema.escala
+                font.pixelSize: 13 * Tema.escala
                 font.family: Tema.fuenteElegante
                 color: Tema.colorAccent
             }
@@ -47,21 +47,15 @@ Column {
         }
     }
 
-    Popup {
+    PopupRoyal {
         id: popupInfo
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        width: Math.min(360 * Tema.escala, (parent ? parent.width : 360) - 60 * Tema.escala)
+        width: Math.min(320 * Tema.escala, (parent ? parent.width : 320) - 40 * Tema.escala)
         padding: 18 * Tema.escala
 
-        background: Rectangle {
-            color: Tema.colorPanel
-            radius: 12 * Tema.escala
-            border.width: 1
-            border.color: Tema.colorAccent
-        }
 
         contentItem: Column {
             width: popupInfo.availableWidth

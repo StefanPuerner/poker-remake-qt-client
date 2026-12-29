@@ -245,7 +245,7 @@ void FileManager::verificarIntegridadJugador(const JugadorSnapshot& data) {
         PokerError::SaldoInconsistente,
         "El jugador " + data.nombre + " tiene saldo negativo.");
   }
-  if (data.esBot && (data.comportamiento < 0 || data.comportamiento > 2)) {
+  if (data.esBot && (data.comportamiento < 0 || data.comportamiento > 4)) {
     throw std::system_error(
         PokerError::DatosFueraDeRango,
         "Comportamiento inválido para el bot " + data.nombre);

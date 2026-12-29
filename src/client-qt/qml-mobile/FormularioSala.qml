@@ -1,9 +1,7 @@
-// FormularioSala.qml (móvil) -- "Crear sala" a pantalla completa, en pasos.
-// Misma estructura que el diseño aprobado en el artefacto (movil-1..3):
-// laterales con Atrás y Continuar, indicador de paso y título arriba, y en el
-// centro el contenido de cada paso sobre una ficha de casino. Sala → Partida →
-// Bots en red; Partida → Bots con partida local. "Más opciones" es un botón
-// grande que despliega lo secundario. Sin barra superior ni riel.
+// FormularioSala.qml (móvil) -- "Crear mesa" y "Con bots" a pantalla completa, en pasos.
+// Arriba, la barra de siempre con volver, el paso y el único botón dorado (Continuar y,
+// al final, Crear o Empezar); debajo, el paso sobre la ficha de casino.
+// Sala → Partida → Bots al crear una mesa; Partida → Bots cuando juegas solo contra bots.
 //
 // No conecta por sí mismo: Main.qml escucha confirmar() y lee las propiedades.
 pragma ComponentBehavior: Bound
@@ -15,9 +13,14 @@ Item {
     id: formulario
 
     property bool sesionOffline: false
+    /// Tú solo contra bots (carta "Con bots" de la portada): sin paso de sala, sin
+    /// visibilidad ni asientos para otras personas.
+    property bool conBots: false
+    readonly property bool soloBots: sesionOffline || conBots
     property string mensajeError: ""
     signal confirmar()
     signal cancelar()
+    signal abrirAjustes()
 
     // ── Valores (Main.qml los lee al confirmar) ────────────────────────────
     property string nombreSala: ""
@@ -40,8 +43,8 @@ Item {
 
     // ── Pasos ─────────────────────────────────────────────────────────────
     property int paso: 0
-    readonly property int totalPasos: sesionOffline ? 2 : 3
-    readonly property string claveDePaso: sesionOffline
+    readonly property int totalPasos: soloBots ? 2 : 3
+    readonly property string claveDePaso: soloBots
         ? (paso === 0 ? "partida" : "bots")
         : (paso === 0 ? "sala" : (paso === 1 ? "partida" : "bots"))
     readonly property string tituloDePaso: claveDePaso === "sala" ? Idioma.t("form_sala_titulo")
@@ -119,105 +122,78 @@ Item {
         onAceptado: (texto) => formulario.nombreSala = texto
     }
 
-    // ── Lateral izquierdo: Cancelar en el primer paso, Atrás después ──────
-    Item {
-        id: railIzquierdo
+    BarraSuperior {
+        id: barra
+        anchors.top: parent.top
         anchors.left: parent.left
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: 116 * Tema.escala
-        BotonContorno {
-            anchors.fill: parent
-            anchors.margins: 10 * Tema.escala
-            text: formulario.paso === 0 ? Idioma.t("boton_cancelar") : Idioma.t("form_atras")
-            colorBorde: formulario.paso === 0 ? Tema.colorPeligro : Tema.colorAccent
-            onClicked: formulario.retroceder()
-        }
-    }
-
-    // ── Lateral derecho: Continuar, y en el último paso Crear / Empezar ──
-    Item {
-        id: railDerecho
         anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: 128 * Tema.escala
+        anchors.margins: 12 * Tema.escala
+        textoCentro: formulario.tituloDePaso
+        onAtras: formulario.retroceder()
+        onAbrirAjustes: formulario.abrirAjustes()
+
+        Row {
+            id: indicador
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6 * Tema.escala
+            rightPadding: 8 * Tema.escala
+            Accessible.name: Idioma.tf("form_paso_de", [formulario.paso + 1, formulario.totalPasos])
+            Repeater {
+                model: formulario.totalPasos
+                delegate: Superficie {
+                    required property int index
+                    tipo: index <= formulario.paso ? "oro" : "hueco"
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    width: (index === formulario.paso ? 26 : 12) * Tema.escala
+                    height: 12 * Tema.escala
+                    radio: height / 2
+                    sombra: false
+                    Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                }
+            }
+        }
+        BotonContorno {
+            visible: formulario.claveDePaso === "bots"
+            implicitHeight: 42 * Tema.escala
+            sinSombra: true
+            text: Idioma.t("form_mas_opciones")
+            onClicked: popupMasOpciones.open()
+        }
         BotonRelleno {
-            anchors.fill: parent
-            anchors.margins: 10 * Tema.escala
+            implicitHeight: 42 * Tema.escala
             text: formulario.paso === formulario.totalPasos - 1
-                  ? (formulario.sesionOffline ? Idioma.t("boton_empezar_partida") : Idioma.t("boton_crear_sala"))
+                  ? (formulario.soloBots ? Idioma.t("boton_empezar_partida") : Idioma.t("boton_crear_sala"))
                   : Idioma.t("form_continuar")
             onClicked: formulario.avanzar()
         }
     }
+    AvisoError {
+        id: avisoError
+        anchors.top: barra.bottom
+        anchors.topMargin: 8 * Tema.escala
+        anchors.horizontalCenter: parent.horizontalCenter
+        texto: formulario.mensajeError
+    }
 
-    // ── Centro: indicador de paso, título, contenido y error ──────────────
     Item {
         id: centro
-        anchors.left: railIzquierdo.right
-        anchors.right: railDerecho.left
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        anchors.leftMargin: 6 * Tema.escala
-        anchors.rightMargin: 6 * Tema.escala
-        anchors.topMargin: 12 * Tema.escala
-        anchors.bottomMargin: 12 * Tema.escala
-
-        Row {
-            id: indicador
-            anchors.top: parent.top
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 6 * Tema.escala
-            Repeater {
-                model: formulario.totalPasos
-                delegate: Rectangle {
-                    required property int index
-                    width: 34 * Tema.escala
-                    height: 4 * Tema.escala
-                    radius: height / 2
-                    color: index <= formulario.paso ? Tema.colorAccent : Tema.colorBorde
-                }
-            }
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                leftPadding: 6 * Tema.escala
-                text: Idioma.tf("form_paso_de", [formulario.paso + 1, formulario.totalPasos])
-                color: Tema.colorTextoTenue
-                font.pixelSize: 12 * Tema.escala
-            }
-        }
-
-        Text {
-            id: tituloPaso
-            anchors.top: indicador.bottom
-            anchors.topMargin: 6 * Tema.escala
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: formulario.tituloDePaso
-            color: Tema.colorTexto
-            font.family: Tema.fuenteElegante
-            font.bold: true
-            font.pixelSize: 22 * Tema.escala
-        }
-
-        Text {
-            id: textoError
-            anchors.bottom: parent.bottom
-            anchors.horizontalCenter: parent.horizontalCenter
-            visible: formulario.mensajeError !== ""
-            text: formulario.mensajeError
-            color: Tema.colorPeligro
-            font.pixelSize: 12 * Tema.escala
-        }
-
+        anchors.top: avisoError.visible ? avisoError.bottom : barra.bottom
+        anchors.topMargin: 10 * Tema.escala
+        height: Math.min(parent.height - y - 12 * Tema.escala, 470 * Tema.escala)
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(parent.width - 24 * Tema.escala, 780 * Tema.escala)
         Item {
             id: contenidoPaso
-            anchors.top: tituloPaso.bottom
-            anchors.topMargin: 10 * Tema.escala
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: textoError.visible ? textoError.top : parent.bottom
-            anchors.bottomMargin: 8 * Tema.escala
+            anchors.fill: parent
+            // Al cambiar de paso el contenido entra con un pequeño desplazamiento.
+            property real entrada: 0
+            opacity: 1 - Math.abs(entrada)
+            transform: Translate { x: contenidoPaso.entrada * 40 * Tema.escala }
+            NumberAnimation { id: animPaso; target: contenidoPaso; property: "entrada"; to: 0; duration: 220; easing.type: Easing.OutCubic }
+            Connections {
+                target: formulario
+                function onPasoChanged() { contenidoPaso.entrada = 0.8; animPaso.restart(); }
+            }
 
             // Ficha de casino detrás del contenido de cada paso.
             TarjetaCasino {
@@ -246,7 +222,7 @@ Item {
                     Text {
                         text: Idioma.t("form_nombre")
                         color: Tema.colorTextoTenue
-                        font.pixelSize: 13 * Tema.escala
+                        font.pixelSize: 15 * Tema.escala
                     }
                     Item {
                         width: parent.width
@@ -319,38 +295,13 @@ Item {
                     Text {
                         text: Idioma.t("form_duracion")
                         color: Tema.colorTextoTenue
-                        font.pixelSize: 13 * Tema.escala
+                        font.pixelSize: 15 * Tema.escala
                     }
-                    Row {
-                        id: filaPresets
+                    SelectorSegmentado {
                         width: parent.width
-                        spacing: 6 * Tema.escala
-                        Repeater {
-                            model: formulario.nombresPresets
-                            delegate: Rectangle {
-                                id: chip
-                                required property string modelData
-                                required property int index
-                                width: (filaPresets.width - 3 * filaPresets.spacing) / 4
-                                height: 34 * Tema.escala
-                                radius: height / 2
-                                readonly property bool marcado: formulario.presetActual === chip.index
-                                color: chip.marcado ? Tema.colorAccent : "transparent"
-                                border.width: 1
-                                border.color: chip.marcado ? Tema.colorAccent : Tema.colorBorde
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: chip.modelData
-                                    font.pixelSize: 13 * Tema.escala
-                                    font.bold: chip.marcado
-                                    color: chip.marcado ? Tema.colorPanel : Tema.colorTextoTenue
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: formulario.aplicarPreset(chip.index)
-                                }
-                            }
-                        }
+                        opciones: formulario.nombresPresets
+                        seleccionado: formulario.presetActual
+                        onElegido: (indice) => formulario.aplicarPreset(indice)
                     }
                 }
 
@@ -363,7 +314,7 @@ Item {
                         Text {
                             text: Idioma.t("form_manos")
                             color: Tema.colorTextoTenue
-                            font.pixelSize: 12 * Tema.escala
+                            font.pixelSize: 14 * Tema.escala
                         }
                         SelectorNumerico {
                             id: selManos
@@ -380,7 +331,7 @@ Item {
                         Text {
                             text: Idioma.t("etiqueta_saldo_inicial")
                             color: Tema.colorTextoTenue
-                            font.pixelSize: 12 * Tema.escala
+                            font.pixelSize: 14 * Tema.escala
                         }
                         SelectorNumerico {
                             id: selSaldo
@@ -398,7 +349,7 @@ Item {
                         Text {
                             text: Idioma.t("etiqueta_ciega_grande")
                             color: Tema.colorTextoTenue
-                            font.pixelSize: 12 * Tema.escala
+                            font.pixelSize: 14 * Tema.escala
                         }
                         SelectorNumerico {
                             id: selCiega
@@ -415,10 +366,35 @@ Item {
                 Column {
                     width: parent.width
                     spacing: 4 * Tema.escala
-                    EtiquetaInfo {
+                    // Etiqueta del límite y, con "Límite fijo", el monte en la misma línea
+                    // (2026-10-04): no se añade una fila y el paso no desborda.
+                    Row {
                         width: parent.width
-                        etiqueta: Idioma.t("ajustes_tipo_limite")
-                        detalle: Idioma.t("form_info_limite")
+                        spacing: 10 * Tema.escala
+                        EtiquetaInfo {
+                            width: parent.width - (formulario.limite === 2 ? monteRow.width + parent.spacing : 0)
+                            etiqueta: Idioma.t("ajustes_tipo_limite")
+                            detalle: Idioma.t("form_info_limite")
+                        }
+                        Row {
+                            id: monteRow
+                            visible: formulario.limite === 2
+                            spacing: 8 * Tema.escala
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Idioma.t("etiqueta_monte_fijo")
+                                color: Tema.colorTextoTenue
+                                font.pixelSize: 14 * Tema.escala
+                            }
+                            SelectorNumerico {
+                                id: selMonte
+                                compacto: true
+                                valor: formulario.monteFijo
+                                minimo: 1
+                                maximo: 10000
+                                onCambiado: (v) => formulario.monteFijo = v
+                            }
+                        }
                     }
                     SelectorSegmentado {
                         width: parent.width
@@ -428,7 +404,7 @@ Item {
                     }
                 }
                 Row {
-                    visible: !formulario.sesionOffline
+                    visible: !formulario.soloBots
                     width: parent.width
                     Column {
                         width: parent.width - interruptorAbierta.width - 24 * Tema.escala
@@ -445,25 +421,6 @@ Item {
                         onAlternado: formulario.abierta = !formulario.abierta
                     }
                 }
-                Row {
-                    visible: formulario.limite === 2
-                    width: parent.width
-                    spacing: 10 * Tema.escala
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Idioma.t("etiqueta_monte_fijo")
-                        color: Tema.colorTextoTenue
-                        font.pixelSize: 13 * Tema.escala
-                    }
-                    SelectorNumerico {
-                        id: selMonte
-                        compacto: true
-                        valor: formulario.monteFijo
-                        minimo: 1
-                        maximo: 10000
-                        onCambiado: (v) => formulario.monteFijo = v
-                    }
-                }
             }
 
             // ── Paso BOTS (desplazable si "Más opciones" está abierto) ───────
@@ -477,11 +434,11 @@ Item {
                 Column {
                     id: columnaBots
                     width: flickBots.width
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6 * Tema.escala
+                    y: Math.max(0, (flickBots.height - implicitHeight) / 2)
+                    spacing: 14 * Tema.escala
 
                     Row {
-                        visible: !formulario.sesionOffline
+                        visible: !formulario.soloBots
                         width: parent.width
                         Column {
                             width: parent.width - interruptorRellenar.width - 24 * Tema.escala
@@ -500,14 +457,14 @@ Item {
                     }
 
                     Row {
-                        visible: formulario.sesionOffline
+                        visible: formulario.soloBots
                         width: parent.width
                         spacing: 10 * Tema.escala
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: Idioma.t("etiqueta_numero_bots")
                             color: Tema.colorTextoTenue
-                            font.pixelSize: 13 * Tema.escala
+                            font.pixelSize: 15 * Tema.escala
                         }
                         SelectorNumerico {
                             id: selBots
@@ -520,13 +477,13 @@ Item {
                     }
 
                     Column {
-                        visible: formulario.sesionOffline || formulario.rellenar
+                        visible: formulario.soloBots || formulario.rellenar
                         width: parent.width
                         spacing: 2 * Tema.escala
                         Text {
                             text: Idioma.t("etiqueta_dificultad_bots")
                             color: Tema.colorTextoTenue
-                            font.pixelSize: 13 * Tema.escala
+                            font.pixelSize: 15 * Tema.escala
                         }
                         SelectorSegmentado {
                             width: parent.width
@@ -537,7 +494,7 @@ Item {
                     }
 
                     Column {
-                        visible: !formulario.sesionOffline && formulario.rellenar
+                        visible: !formulario.sesionOffline && (formulario.conBots || formulario.rellenar)
                         width: parent.width
                         spacing: 2 * Tema.escala
                         EtiquetaInfo {
@@ -554,47 +511,10 @@ Item {
                         Text {
                             text: Idioma.t("form_mezcla_proximamente")
                             color: Tema.colorTextoMuyTenue
-                            font.pixelSize: 11 * Tema.escala
+                            font.pixelSize: 13 * Tema.escala
                         }
                     }
-
-                    // "Más opciones": botón grande y visible, con todo lo secundario dentro.
-                    // "Más opciones": botón grande; abre un popup con lo secundario.
-                    BotonRelleno {
-                        width: parent.width
-                        height: Tema.tactil * 1.0
-                        text: Idioma.t("form_mas_opciones")
-                        onClicked: popupMasOpciones.open()
-                        // Chevron dibujado: la fuente no trae las flechas ▾/▴.
-                        Item {
-                            anchors.right: parent.right
-                            anchors.rightMargin: 16 * Tema.escala
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 14 * Tema.escala
-                            height: 8 * Tema.escala
-                            Rectangle {
-                                x: 0
-                                y: 0
-                                width: 10 * Tema.escala
-                                height: 2 * Tema.escala
-                                rotation: 40
-                                transformOrigin: Item.TopLeft
-                                color: Tema.colorPanel
-                            }
-                            Rectangle {
-                                x: 4 * Tema.escala
-                                y: 0
-                                width: 10 * Tema.escala
-                                height: 2 * Tema.escala
-                                rotation: -40
-                                transformOrigin: Item.TopRight
-                                color: Tema.colorPanel
-                            }
-                        }
-                    }
-
-
-                }
+}
             }
                   }
   }
@@ -602,7 +522,7 @@ Item {
 
     // Opciones secundarias del paso Bots, en un popup (2026-10-04): el paso
     // no se amplía ni necesita scroll.
-    Popup {
+    PopupRoyal {
         id: popupMasOpciones
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -610,12 +530,6 @@ Item {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         width: Math.min(340 * Tema.escala, (parent ? parent.width : 340) - 40 * Tema.escala)
         padding: 16 * Tema.escala
-        background: Rectangle {
-            color: Tema.colorPanel
-            radius: 12 * Tema.escala
-            border.width: 1
-            border.color: Tema.colorAccent
-        }
         contentItem: Column {
             width: popupMasOpciones.availableWidth
             spacing: 12 * Tema.escala
@@ -679,7 +593,7 @@ Item {
                             }
                         }
                         Row {
-                            visible: !formulario.sesionOffline
+                            visible: !formulario.soloBots
                             width: parent.width
                             Column {
                                 width: parent.width - interruptorTemporizador.width - 24 * Tema.escala

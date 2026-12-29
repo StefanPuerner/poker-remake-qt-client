@@ -93,6 +93,27 @@ QtObject {
     // dentro de un <font color=...>: el de 8 dígitos lo ignora en
     // silencio. Los últimos 6 caracteres son siempre "RRGGBB" en los dos
     // casos, así que esto da un hex limpio pase lo que pase.
+    // ── Materiales (rediseño royal, docs/plan-interfaz-royal.md) ─────────
+    // Todo derivado de la paleta: un tema nuevo no tiene que definir nada más.
+    /// Texto encima de una superficie dorada.
+    readonly property color colorSobreOro: esTemaClaro ? "#FFFDF9" : "#1E0E08"
+    /// Texto dorado que se lee: el acento a secas, en cuerpo pequeño, no llega.
+    readonly property color colorOroTexto: esTemaClaro ? Qt.darker(colorAccent, 1.38) : Qt.lighter(colorAccent, 1.14)
+    /// Rojo de aviso como TEXTO (sobre panel, el de los botones queda apagado).
+    readonly property color colorPeligroTexto: esTemaClaro ? "#A83B33" : "#E58A80"
+    // El panel del tema claro no se puede "aclarar" para dar brillo: ya es casi
+    // blanco. Ahí la placa se hace bajando desde él, no subiendo.
+    readonly property color placaAlta: esTemaClaro ? "#FFFDF9" : Qt.lighter(colorPanel, 2.15)
+    readonly property color placaMedia: esTemaClaro ? "#F6EEDC" : Qt.lighter(colorPanel, 1.55)
+    readonly property color placaBaja: esTemaClaro ? "#EADDBF" : Qt.lighter(colorPanel, 1.08)
+    function conAlfa(c, a) { return Qt.rgba(c.r, c.g, c.b, a); }
+    /// Hay ratón de verdad: activa los realces al pasar por encima.
+    readonly property bool conRaton: true
+    // Con ratón no hace falta el suelo de 44 px del móvil; existen aquí porque los
+    // componentes compartidos con qml-mobile/ los usan.
+    readonly property real tamanoMinTactil: 0
+    readonly property real tactil: 40 * escala
+
     function colorHex(c) {
         // Guarda añadida (2026-09-03): "c" puede llegar null en el primer
         // frame de un binding que todavía no resolvió su color real (visto

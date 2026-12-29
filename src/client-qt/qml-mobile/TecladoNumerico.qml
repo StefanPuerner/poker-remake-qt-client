@@ -31,29 +31,38 @@ Grid {
 
     Repeater {
         model: teclado.teclas
-        delegate: Rectangle {
+        delegate: Superficie {
             id: tecla
             required property string modelData
             width: (teclado.width - 2 * teclado.spacing) / 3
-            height: Math.max(Tema.tamanoMinTactil, 40 * Tema.escala)
-            radius: 6 * Tema.escala
-            visible: modelData !== ""
-            color: area.pressed ? Tema.colorAccent : Tema.colorFondo
-            border.width: 1
-            border.color: Tema.colorBorde
-            Behavior on color { ColorAnimation { duration: 80 } }
+            height: Math.max(Tema.tamanoMinTactil, 42 * Tema.escala)
+            radio: 9 * Tema.escala
+            opacity: modelData !== "" ? 1 : 0
+            pulsado: area.pressed
+            scale: area.pressed ? 0.95 : 1
+            Behavior on scale { NumberAnimation { duration: area.pressed ? 60 : 160 } }
 
             Text {
                 anchors.centerIn: parent
+                visible: tecla.modelData !== "<-"
                 text: tecla.modelData
-                color: area.pressed ? Tema.colorPanel : Tema.colorTexto
-                font.pixelSize: 17 * Tema.escala
+                color: Tema.colorTexto
+                font.pixelSize: 22 * Tema.escala
+                font.bold: true
+                font.family: Tema.fuenteElegante
             }
-
+            IconoLinea {
+                anchors.centerIn: parent
+                visible: tecla.modelData === "<-"
+                width: 22 * Tema.escala
+                height: width
+                nombre: "atras"
+                color: Tema.colorOroTexto
+            }
             MouseArea {
                 id: area
                 anchors.fill: parent
-                enabled: tecla.visible
+                enabled: tecla.modelData !== ""
                 onClicked: tecla.modelData === "<-" ? teclado.borrar() : teclado.digito(tecla.modelData)
             }
         }

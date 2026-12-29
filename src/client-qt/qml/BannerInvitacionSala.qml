@@ -1,14 +1,12 @@
-// BannerInvitacionSala.qml — aviso de que un amigo te invitó a su sala.
-// Anclado a nivel de ventana raíz (mismo patrón que el overlay de
-// reconexión de Main.qml): puede llegar en cualquier pantalla de menú, ya
-// que solo se empuja mientras el socket de presencia está abierto (nunca
-// en pleno EN_PARTIDA, ver el plan "Cerrar Social v1"). Se limita a
-// avisar y a emitir "unirse" -- quien lo instancia decide cómo unirse de
-// verdad (mismo flujo que el resto de la app).
+// BannerInvitacionSala.qml — mismo rol que el de escritorio (ver
+// src/client-qt/qml/BannerInvitacionSala.qml): aviso de que un amigo te
+// invitó a su sala, anclado a nivel de ventana raíz.
 pragma ComponentBehavior: Bound
 import QtQuick
 
-Rectangle {
+Superficie {
+    tipo: "panel"
+    colorHilo: Tema.colorAccent
     id: banner
     property int fromAccountId: -1
     property string fromUsername: ""
@@ -17,8 +15,6 @@ Rectangle {
     property string nombreSala: ""
     signal unirse(string salaId, string codigo)
 
-    /// Muestra el banner con los datos de una invitación entrante, y
-    /// arranca el auto-descarte a los ~20s.
     function mostrar(from, username, sala, cod, nombre) {
         banner.fromAccountId = from;
         banner.fromUsername = username;
@@ -32,17 +28,14 @@ Rectangle {
     visible: false
     anchors.top: parent.top
     anchors.horizontalCenter: parent.horizontalCenter
-    anchors.topMargin: 16 * Tema.escala
-    // Por encima de cualquier overlay de pantalla -- mismo motivo que el
-    // z: 100 del overlay de reconexión (Main.qml): un banner de invitación
-    // debe verse aunque llegue mientras hay otro overlay de menú abierto.
+    anchors.topMargin: 12 * Tema.escala
     z: 200
-    width: Math.min(420 * Tema.escala, (parent ? parent.width : 420) - 40 * Tema.escala)
-    height: filaBanner.height + 24 * Tema.escala
-    radius: 10 * Tema.escala
-    color: Tema.colorPanel
-    border.width: 1
-    border.color: Tema.colorAccent
+    transform: Translate { id: bajada }
+    onVisibleChanged: if (visible) entrada.restart()
+    NumberAnimation { id: entrada; target: bajada; property: "y"; from: -banner.height - 20 * Tema.escala; to: 0; duration: 280; easing.type: Easing.OutCubic }
+    width: Math.min(460 * Tema.escala, (parent ? parent.width : 460) - 32 * Tema.escala)
+    height: columnaBanner.height + 28 * Tema.escala
+    radius: 13 * Tema.escala
 
     Timer {
         id: temporizadorAutoDescarte
@@ -50,30 +43,23 @@ Rectangle {
         onTriggered: banner.visible = false
     }
 
-    Row {
-        id: filaBanner
+    Column {
+        id: columnaBanner
         anchors.centerIn: parent
-        width: parent.width - 24 * Tema.escala
-        spacing: 12 * Tema.escala
+        width: parent.width - 32 * Tema.escala
+        spacing: 8 * Tema.escala
 
-        Avatar {
-            anchors.verticalCenter: parent.verticalCenter
-            letra: banner.fromUsername.length > 0 ? banner.fromUsername.charAt(0).toUpperCase() : "?"
-            accountId: banner.fromAccountId
-            tamano: 32 * Tema.escala
-        }
         Text {
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 32 * Tema.escala - 2 * (12 * Tema.escala) - botonesBanner.width
+            width: parent.width
             wrapMode: Text.WordWrap
             text: Idioma.tf("etiqueta_invitacion_sala", [banner.fromUsername]) +
                   (banner.nombreSala !== "" ? " (" + banner.nombreSala + ")" : "")
             color: Tema.colorTexto
-            font.pixelSize: 12 * Tema.escala
+            font.family: Tema.fuenteElegante
+            font.pixelSize: 17 * Tema.escala
         }
         Row {
-            id: botonesBanner
-            anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right
             spacing: 8 * Tema.escala
             BotonRelleno {
                 text: Idioma.t("boton_unirse")

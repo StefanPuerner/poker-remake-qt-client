@@ -86,6 +86,11 @@ Item {
     property string decoracionLateral1: ""
     property string decoracionLateral2: ""
     property string decoracionSuperior: ""
+    /// Lo que asoma por encima del Item con el adorno superior (una corona de cartas,
+    /// casi medio avatar): quien lo ponga dentro de algo que recorta deja ese hueco.
+    readonly property real asoma: esComposicionDeCartas(decoracionSuperior) ? tamano * 0.48
+                                : Temporadas.esDecoracion(decoracionSuperior) ? tamano * 0.52
+                                : decoracionSuperior !== "" ? tamano * 0.34 : tamano * 0.06
     // Acabado de cada decoración (fase 2 del material): "hierro"..
     // "platino", o "" = sigue al marco. Ver sufijoAcabado().
     property string acabadoLateral1: ""
@@ -100,7 +105,20 @@ Item {
     // si ya tienes marco de material -- así que en la práctica esto es
     // siempre lo mismo que esTierMetalico. Sin marco de verdad, no se
     // pinta ningún anillo, punto.
-    readonly property bool tieneAlgoDeMarco: avatar.esTierMetalico
+    readonly property bool tieneAlgoDeMarco: avatar.esTierMetalico && avatar.marcoTemporada === null
+
+    // ── Temporada ──────────────────────────────────────────────────────
+    // El marco ganado en un podio ("t_<tema>_marco_<puesto>", en el hueco de la textura)
+    // sustituye al de nivel. El aura ("t_<tema>_aura", en el del efecto) solo se enciende
+    // cuando quien usa el Avatar lo dice: en la partida, al ir en cabeza y al ganar.
+    readonly property var marcoTemporada: {
+        const c = Temporadas.leer(avatar.textura);
+        return c !== null && c.pieza === "marco" ? c : null;
+    }
+    property string aura: ""        ///< "" | "lidera" | "gana"
+    readonly property string temaAura: Temporadas.temaSi(avatar.efecto, "aura")
+    /// Partículas del marco. Por debajo de este tamaño no se distinguen y solo gastan.
+    property bool conEfectos: avatar.tamano >= 34 * Tema.escala
 
     readonly property var coloresTier: ({
         "hierro":  ["#6e7580", "#7d848f", "#6a7079", "#3a3f46"],
@@ -114,6 +132,15 @@ Item {
     // marco de toda la vida. Plata en gris medio (no casi-blanco) para
     // que platino, con su brillo, se note claramente por encima. Hierro en
     // grafito mate a propósito -- el escalón más bajo, nada de brillo.
+    /// Los tres tonos del metal para AroMetal: destello, cuerpo y sombra.
+    readonly property var metales: ({
+        "hierro":  ["#B4BBC5", "#6E7580", "#24282E"],
+        "bronce":  ["#FFC79A", "#B5794C", "#3E2110"],
+        "plata":   ["#F7FAFC", "#A3ADB4", "#3C444B"],
+        "oro":     ["#FFE7AE", "#D9A44C", "#5E3B10"],
+        "platino": ["#FFFFFF", "#C9D4F4", "#5E6BA6"]
+    })
+    readonly property var metal: metales[marco] || metales["hierro"]
     readonly property var tierActual: coloresTier[marco] || ["", "", "", ""]
     // Alias -- se queda solo por compatibilidad con el resto del fichero
     // (gradiente/marcas cardinales/capaTextura ya usan este nombre).
@@ -136,7 +163,9 @@ Item {
     readonly property color colorLetraTier: !avatar.esTierMetalico ? Tema.colorAccent
                                             : (Tema.esTemaClaro && avatar.esPlatino)
                                               ? Qt.darker(avatar.tierActualColores[3], 1.35)
-                                              : avatar.tierActual[0]
+                                              // El hierro y el bronce son oscuros sobre el paño: se aclaran
+                                              // lo justo para que la inicial se lea.
+                                              : Qt.lighter(avatar.tierActual[0], avatar.tierActual[0].hslLightness < 0.6 ? 1.35 : 1)
 
     // ── Podio (campeón) -- puesto 1/2/3, dos categorías ─────────────────
     readonly property int posicionPodio: {
@@ -159,37 +188,63 @@ Item {
     width: Math.round(avatar.tamano)
     height: Math.round(avatar.tamano)
 
+    Loader {
+        anchors.centerIn: parent
+        active: avatar.aura !== "" && avatar.temaAura !== "" && avatar.visible
+        sourceComponent: AuraGanador {
+            tema: avatar.temaAura
+            ganando: avatar.aura === "gana"
+            animado: avatar.conEfectos
+            scale: avatar.tamano * 1.19 / (radioAvatar * 2)
+        }
+    }
+
     // ── Marco metálico (niveles permanentes) -- también sirve de "lienzo"
     // para Textura/Efecto/Decoraciones (Fase 5) cuando todavía no hay
     // Material propio (tieneAlgoDeMarco), con el gris neutro de arriba.
-    Rectangle {
+    // El metal lo pinta AroMetal (reflejos en abanico); hasta la 0.15 era un
+    // degradado vertical, y un aro iluminado de arriba abajo parece plástico.
+    Item {
         id: marcoMetalico
         visible: avatar.tieneAlgoDeMarco
         anchors.centerIn: parent
-        width: Math.round(avatar.tamano * 1.16)
+        width: Math.round(avatar.tamano * 1.18)
         height: width
-        radius: width / 2
-        // Tema claro (pendiente 8 de CLAUDE.md, 2026-09-10): el platino es
-        // casi blanco arriba y se perdía contra el fondo y contra el núcleo,
-        // los dos claros. Contorno por fuera (este borde) y por dentro (el
-        // Rectangle de antes de las marcas cardinales) en el tono oscuro del
-        // propio metal -- el mismo recurso que ya salvó a los iconos. En los
-        // temas oscuros no se pinta: allí el aro se separa solo, y es lo que
-        // se aprobó. Y solo en el platino: los demás metales se separan bien
-        // del fondo claro (confirmado por el usuario, 2026-09-10).
-        border.width: avatar.conContornoClaro ? avatar.grosorContorno : 0
-        border.color: avatar.colorContorno
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: avatar.tierActualColores[1] }
-            GradientStop { position: 0.45; color: avatar.tierActualColores[2] }
-            GradientStop { position: 1.0; color: avatar.tierActualColores[3] }
+        // Sombra de contacto: el avatar es una pieza apoyada, no una pegatina.
+        Rectangle {
+            width: parent.width
+            height: parent.height
+            y: avatar.tamano * 0.045
+            radius: width / 2
+            color: "black"
+            opacity: 0.38
         }
-        // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-        layer.enabled: true
-        layer.effect: ShaderEffect {
-            property variant source
-            property real amplitud: 3.0
-            fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
+        AroMetal {
+            anchors.fill: parent
+            interior: 1 / 1.18
+            claro: avatar.metal[0]
+            medio: avatar.metal[1]
+            oscuro: avatar.metal[2]
+            // Platino: los reflejos dan la vuelta despacio (antes, un barrido blanco
+            // aparte por encima). Solo mientras se ve: una animación infinita en una
+            // pantalla oculta seguía gastando batería.
+            NumberAnimation on giro {
+                running: avatar.esPlatino && avatar.visible
+                loops: Animation.Infinite
+                from: 0
+                to: 2 * Math.PI
+                duration: 9000
+            }
+        }
+        // Tema claro (2026-09-10): el platino es casi blanco y se perdía contra el
+        // fondo y contra el núcleo, los dos claros: contorno por fuera y por dentro.
+        Rectangle {
+            visible: avatar.conContornoClaro
+            anchors.fill: parent
+            radius: width / 2
+            color: "transparent"
+            border.width: avatar.grosorContorno
+            border.color: avatar.colorContorno
         }
         // Contorno interior en tema claro -- ver el borde de marcoMetalico.
         // Justo por fuera del núcleo, que lo tapa por dentro: se ve como una
@@ -215,7 +270,7 @@ Item {
             model: 4
             delegate: Rectangle {
                 required property int index
-                visible: avatar.textura === "" && !(
+                visible: (avatar.textura === "" || avatar.textura.indexOf("t_") === 0) && !(
                     (index === 0 && avatar.decoracionSuperior !== "") ||
                     (index === 1 && avatar.decoracionLateral2 !== "") ||
                     (index === 3 && avatar.decoracionLateral1 !== ""))
@@ -249,7 +304,7 @@ Item {
     // avatares que hoy no equipan ninguna.
     Canvas {
         id: capaTextura
-        visible: avatar.tieneAlgoDeMarco && avatar.textura !== ""
+        visible: avatar.tieneAlgoDeMarco && avatar.textura !== "" && avatar.textura.indexOf("t_") !== 0
         anchors.fill: marcoMetalico
         // Canvas no repinta solo porque una property que onPaint lee haya
         // cambiado (a diferencia de un binding normal) -- sin esto,
@@ -471,40 +526,6 @@ Item {
         }
     }
 
-    // ── Brillo exclusivo de Platino -- lo distingue de Plata a simple
-    // vista sin necesitar la parafernalia de campeón (sin halo, sin
-    // insignia): un barrido lento y sutil sobre el propio anillo.
-    Item {
-        visible: avatar.esPlatino
-        anchors.centerIn: parent
-        width: Math.round(avatar.tamano * 1.16)
-        height: width
-        RotationAnimation on rotation {
-            running: avatar.esPlatino
-            loops: Animation.Infinite
-            from: 0; to: 360
-            duration: 7000
-        }
-        Rectangle {
-            anchors.fill: parent
-            radius: width / 2
-            rotation: parent.rotation
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 0.85; color: "transparent" }
-                GradientStop { position: 0.93; color: "#ffffff" }
-                GradientStop { position: 1.0; color: "transparent" }
-            }
-            // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-            layer.enabled: true
-            layer.effect: ShaderEffect {
-                property variant source
-                property real amplitud: 3.0
-                fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-            }
-        }
-    }
-
     // ── Marco de campeón (transitorio, animado) -- halo que respira.
     // Puesto 3 no lo lleva (tinte estático, sin animación).
     Rectangle {
@@ -537,60 +558,46 @@ Item {
     // niveles permanentes (no un borde plano) para que el podio se note
     // por encima, no por debajo. El puesto 3 lo lleva más fino y
     // atenuado -- su "tinte estático".
-    Rectangle {
+    AroMetal {
         visible: avatar.esCampeon
         anchors.centerIn: parent
-        width: avatar.tamano * (avatar.posicionPodio === 3 ? 1.1 : 1.16)
+        width: avatar.tamano * (avatar.posicionPodio === 3 ? 1.12 : 1.18)
         height: width
-        radius: width / 2
-        opacity: avatar.posicionPodio === 3 ? 0.6 : 1.0
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: Qt.lighter(avatar.colorCampeon, 1.4) }
-            GradientStop { position: 0.45; color: avatar.colorCampeon }
-            GradientStop { position: 1.0; color: Qt.darker(avatar.colorCampeon, 1.7) }
-        }
-        // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-        layer.enabled: true
-        layer.effect: ShaderEffect {
-            property variant source
-            property real amplitud: 3.0
-            fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-        }
-    }
-    // Barrido cónico -- por encima del anillo, solo el puesto 1 lo lleva
-    // ("sin rotación" para el 2 y el 3, tal como se acordó).
-    Item {
-        visible: avatar.esCampeon && avatar.posicionPodio === 1
-        anchors.centerIn: parent
-        width: Math.round(avatar.tamano * 1.16)
-        height: width
-        RotationAnimation on rotation {
-            running: avatar.esCampeon && avatar.posicionPodio === 1
+        opacity: avatar.posicionPodio === 3 ? 0.75 : 1.0
+        interior: avatar.posicionPodio === 3 ? 1 / 1.12 : 1 / 1.18
+        claro: Qt.lighter(avatar.colorCampeon, 1.35)
+        medio: avatar.colorCampeon
+        oscuro: Qt.darker(avatar.colorCampeon, 2.6)
+        // Solo el puesto 1 gira ("sin rotación" para el 2 y el 3).
+        NumberAnimation on giro {
+            running: avatar.esCampeon && avatar.posicionPodio === 1 && avatar.visible
             loops: Animation.Infinite
-            from: 0; to: 360
+            from: 0
+            to: 2 * Math.PI
             duration: 5000
-        }
-        Rectangle {
-            anchors.fill: parent
-            radius: width / 2
-            rotation: parent.rotation
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 0.82; color: "transparent" }
-                GradientStop { position: 0.9; color: Qt.lighter(avatar.colorCampeon, 1.5) }
-                GradientStop { position: 1.0; color: "transparent" }
-            }
-            // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-            layer.enabled: true
-            layer.effect: ShaderEffect {
-                property variant source
-                property real amplitud: 3.0
-                fragmentShader: "qrc:/qt/qml/PokerQuickMobile/assets/shaders/dither_movil.frag.qsb"
-            }
         }
     }
 
-    // ── Círculo base -- SIEMPRE igual, con o sin marco ──────────────────
+    // Sin marco todavía: aun así, pieza terminada -- canto oscuro alrededor y el
+    // hilo dorado tenue de las placas (lo pone el borde de "nucleo").
+    Rectangle {
+        visible: !avatar.tieneAlgoDeMarco && !avatar.esCampeon
+        anchors.centerIn: parent
+        width: Math.round(avatar.tamano * 1.08)
+        height: width
+        radius: width / 2
+        color: Tema.esTemaClaro ? "#8F7A4C" : Qt.darker(Tema.colorPanel, 2.2)
+        Rectangle {
+            width: parent.width
+            height: parent.height
+            y: avatar.tamano * 0.045
+            z: -1
+            radius: width / 2
+            color: "black"
+            opacity: 0.35
+        }
+    }
+
     Rectangle {
         id: nucleo
         anchors.centerIn: parent
@@ -608,17 +615,17 @@ Item {
         // tenue (filas de Ranking).
         readonly property bool bordeNeutro: Qt.colorEqual(avatar.colorBorde, Tema.colorBorde)
                                             || avatar.colorBorde.a < 0.5
-        border.width: avatar.tieneAlgoDeMarco && bordeNeutro ? 0 : 2
+        border.width: avatar.tieneAlgoDeMarco && bordeNeutro ? 0 : Math.max(1.5, avatar.tamano * 0.035)
         // Overridable -- Asiento.qml lo pone a Tema.colorAccent cuando es
         // el turno de este jugador, la fila de Ranking cuando es "tú". El
         // resto del componente no sabe nada de turnos ni de "soy yo".
-        border.color: avatar.colorBorde
+        border.color: bordeNeutro ? Tema.conAlfa(Tema.colorAccent, 0.45) : avatar.colorBorde
         Behavior on border.color {
             ColorAnimation { duration: 150 }
         }
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Qt.lighter(Tema.colorPanel, 1.6) }
-            GradientStop { position: 1.0; color: Tema.colorPanel }
+            GradientStop { position: 0.0; color: Tema.esTemaClaro ? "#4A3A1E" : Qt.lighter(Tema.colorPanel, 2.0) }
+            GradientStop { position: 1.0; color: Tema.esTemaClaro ? "#2A2010" : Tema.colorPanel }
         }
         // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
         // Desactivado con foto -- ver el comentario gemelo en el Avatar de escritorio.
@@ -635,7 +642,8 @@ Item {
             color: avatar.esCampeon ? avatar.colorCampeon
                    : avatar.esTierMetalico ? avatar.colorLetraTier
                    : Tema.colorAccent
-            font.pixelSize: avatar.tamano * 0.36
+            font.pixelSize: Math.max(1, avatar.tamano * 0.50)
+            font.bold: true
             font.family: Tema.fuenteElegante
         }
         // Foto de avatar -- ver el comentario gemelo en el Avatar de escritorio.
@@ -671,6 +679,17 @@ Item {
             source: capaFoto
             maskEnabled: true
             maskSource: mascaraFoto
+        }
+    }
+
+    Loader {
+        anchors.centerIn: parent
+        active: avatar.marcoTemporada !== null
+        sourceComponent: MarcoTemporada {
+            tamano: Math.round(avatar.tamano * 1.19)
+            tema: avatar.marcoTemporada ? avatar.marcoTemporada.tema : "origen"
+            puesto: avatar.marcoTemporada ? avatar.marcoTemporada.puesto : 0
+            conEfectos: avatar.conEfectos
         }
     }
 
@@ -828,7 +847,8 @@ Item {
         // abajo, no como una sola Image). "palos_en_fila" ERA otro caso
         // especial: desde 2026-09-09 la placa con los cuatro palos se
         // compone al generar el PNG, así que vuelve a cumplir la regla.
-        if (codigo === "" || avatar.esComposicionDeCartas(codigo)) {
+        // Las decoraciones de temporada se dibujan en vivo (DecoracionPoker), no son imagen.
+        if (codigo === "" || Temporadas.esDecoracion(codigo) || avatar.esComposicionDeCartas(codigo)) {
             return "";
         }
         return base + codigo + avatar.sufijoAcabado(codigo, acabado || "") + ".png";
@@ -896,6 +916,14 @@ Item {
     // fondo de color es demasiado predominante").
     readonly property real escalaLienzoCarta: 320 / 218
 
+    component DecoracionViva: Loader {
+        id: viva
+        property string codigo: ""
+        property real tam: 10
+        anchors.centerIn: parent
+        active: Temporadas.esDecoracion(codigo)
+        sourceComponent: DecoracionPoker { variante: viva.codigo; scale: viva.tam / 150; animado: avatar.conEfectos }
+    }
     Item {
         id: decoLateralIzq
         property string codigo: avatar.decoracionLateral1
@@ -966,6 +994,7 @@ Item {
             mipmap: true
             source: avatar.rutaIconoDecoracion(decoLateralIzq.codigo, decoLateralIzq.acabado)
         }
+        DecoracionViva { codigo: decoLateralIzq.codigo; tam: parent.width * 1.5 }
     }
     Item {
         id: decoLateralDer
@@ -1032,6 +1061,7 @@ Item {
             mipmap: true
             source: avatar.rutaIconoDecoracion(decoLateralDer.codigo, decoLateralDer.acabado)
         }
+        DecoracionViva { codigo: decoLateralDer.codigo; tam: parent.width * 1.5 }
     }
     // Toda decoración superior que sea UNA imagen se pinta aquí; las
     // "coronas de cartas" viven fuera, ancladas a marcoMetalico -- ver
@@ -1061,6 +1091,7 @@ Item {
             mipmap: true
             source: avatar.rutaIconoDecoracion(decoSuperior.codigo, decoSuperior.acabado)
         }
+        DecoracionViva { codigo: decoSuperior.codigo; tam: avatar.tamano * 0.86; anchors.verticalCenterOffset: -avatar.tamano * 0.06 }
     }
 
     // "Corona de cartas" -- GENÉRICA, corona de N cartas reales

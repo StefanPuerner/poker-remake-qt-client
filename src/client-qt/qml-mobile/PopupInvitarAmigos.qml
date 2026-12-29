@@ -5,13 +5,13 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    width: Math.min(320 * Tema.escala, (parent ? parent.width : 320) - 40 * Tema.escala)
+    width: Math.min(430 * Tema.escala, (parent ? parent.width : 430) - 40 * Tema.escala)
     padding: 18 * Tema.escala
 
     property string servidorHost
@@ -19,9 +19,8 @@ Popup {
     property string salaId
     property var listaAmigos
 
-    // Filtro ESTRICTO a "CONECTADO" -- ver el comentario largo en la
-    // versión de escritorio (un amigo EN_PARTIDA nunca es alcanzable por
-    // el socket de presencia).
+    // Solo quien está en los menús: a quien juega no se le interrumpe, y el servidor tampoco le
+    // pasaría la invitación.
     property var amigosConectados: []
     function recalcularAmigosConectados() {
         var out = [];
@@ -33,9 +32,12 @@ Popup {
     }
 
     property string mensajeEstado: ""
+    // Aquí y no en la fila: la lista se rehace cada vez que alguien entra o sale.
+    property var invitados: []
 
     function abrir() {
         mensajeEstado = "";
+        invitados = [];
         redcliente.listarAmigos(servidorHost, servidorPuerto);
         popup.open();
     }
@@ -43,6 +45,7 @@ Popup {
     Connections {
         target: popup.listaAmigos
         function onCountChanged() { popup.recalcularAmigosConectados(); }
+        function onDataChanged() { popup.recalcularAmigosConectados(); }
     }
     Connections {
         target: redcliente
@@ -50,68 +53,86 @@ Popup {
         function onInvitacionError(mensaje) { popup.mensajeEstado = mensaje; }
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 10 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
         spacing: 10 * Tema.escala
 
-        Text {
-            width: parent.width
-            text: Idioma.t("titulo_invitar_sala")
-            color: Tema.colorTexto
-            font.family: Tema.fuenteElegante
-            font.bold: true
-            font.pixelSize: 15 * Tema.escala
+        CabeceraPopup {
+            width: popup.availableWidth
+            texto: Idioma.t("titulo_invitar_sala")
+            onCerrar: popup.close()
         }
-
         Text {
-            width: parent.width
+            width: popup.availableWidth
             visible: popup.amigosConectados.length === 0
             wrapMode: Text.WordWrap
             text: Idioma.t("vacio_amigos_conectados")
             color: Tema.colorTextoTenue
-            font.pixelSize: 11 * Tema.escala
+            font.pixelSize: 16 * Tema.escala
+            font.family: Tema.fuenteElegante
         }
-
-        Repeater {
+        ListView {
+            id: lista
+            visible: count > 0
+            width: popup.availableWidth
+            height: Math.min(contentHeight, (popup.parent ? popup.parent.height : 400) * 0.55)
+            clip: true
+            spacing: 7 * Tema.escala
             model: popup.amigosConectados
-            delegate: Row {
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollIndicator.vertical: IndicadorFino {}
+            delegate: MarcoHueco {
+                id: amigo
                 required property var modelData
-                width: 284 * Tema.escala
-                height: Tema.tactil
-                spacing: 8 * Tema.escala
-                Text {
+                readonly property bool invitado: popup.invitados.indexOf(modelData.accountId) !== -1
+                width: lista.width
+                height: 60 * Tema.escala
+                Avatar {
+                    id: suAvatar
+                    x: 14 * Tema.escala
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 150 * Tema.escala
-                    text: modelData.username
-                    color: Tema.colorTexto
-                    font.pixelSize: 12 * Tema.escala
+                    tamano: 34 * Tema.escala
+                    letra: amigo.modelData.username.charAt(0).toUpperCase()
+                    accountId: amigo.modelData.accountId
+                }
+                Text {
+                    anchors.left: suAvatar.right
+                    anchors.leftMargin: 13 * Tema.escala
+                    anchors.right: botonInvitar.left
+                    anchors.rightMargin: 8 * Tema.escala
+                    anchors.verticalCenter: parent.verticalCenter
                     elide: Text.ElideRight
+                    text: amigo.modelData.username
+                    color: Tema.colorTexto
+                    font.pixelSize: 18 * Tema.escala
+                    font.bold: true
+                    font.family: Tema.fuenteElegante
                 }
                 BotonContorno {
+                    id: botonInvitar
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8 * Tema.escala
                     anchors.verticalCenter: parent.verticalCenter
-                    text: Idioma.t("boton_invitar")
+                    implicitHeight: 44 * Tema.escala
+                    enabled: !amigo.invitado
+                    text: Idioma.t(amigo.invitado ? "estado_solicitud_enviada" : "boton_invitar")
                     onClicked: {
                         popup.mensajeEstado = "";
+                        popup.invitados = popup.invitados.concat([amigo.modelData.accountId]);
                         redcliente.invitarASala(popup.servidorHost, popup.servidorPuerto,
-                                                 modelData.accountId, popup.salaId);
+                                                amigo.modelData.accountId, popup.salaId);
                     }
                 }
             }
         }
-
         Text {
             visible: popup.mensajeEstado !== ""
-            width: parent.width
+            width: popup.availableWidth
             wrapMode: Text.WordWrap
             text: Idioma.t(popup.mensajeEstado)
-            color: Tema.colorTextoTenue
-            font.pixelSize: 11 * Tema.escala
+            color: Tema.colorOroTexto
+            font.pixelSize: 15 * Tema.escala
+            font.family: Tema.fuenteElegante
         }
     }
 }

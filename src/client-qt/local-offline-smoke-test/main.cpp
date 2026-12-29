@@ -12,6 +12,9 @@
 //      (reto_*.pok), no sale en la lista normal, "continuar" lo reanuda y
 //      terminar la partida lo borra.
 //
+//   D. Cierra el cliente con una partida a medias, en el turno del humano y
+//      sin que conteste nadie: el proceso tiene que poder terminar.
+//
 // Confirma cosas que una compilación limpia NO garantiza: que el código de
 // las clases compila (nadie más las incluye), que el ciclo GUI<->motor no
 // se cuelga (watchdog), y que el guardado local va a su carpeta y se puede
@@ -19,8 +22,15 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
+#include <QEventLoop>
 #include <QStandardPaths>
 #include <QTimer>
+
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <memory>
+#include <thread>
 
 #include "../../../include/Bot.hpp"
 #include "../../../include/local-qt/LocalGameClient.hpp"
@@ -202,6 +212,33 @@ int main(int argc, char* argv[]) {
     if (cliente.xpOfflinePendiente() <= 0) {
         qCritical() << "[smoke] FALLA: no se acumuló XP sin conexión";
         return 1;
+    }
+    // Fase D: destruir el cliente mientras el motor espera al jugador.
+    {
+        auto aMedias = std::make_unique<LocalGameClient>();
+        QEventLoop esperando;
+        // Turno del humano o fin de mano (si los bots se retiran antes): en los
+        // dos el motor queda bloqueado esperando una respuesta.
+        QObject::connect(aMedias.get(), &LocalGameClient::esMiTurno, &esperando, &QEventLoop::quit);
+        QObject::connect(aMedias.get(), &LocalGameClient::esperandoVoto, &esperando, &QEventLoop::quit);
+        QTimer::singleShot(20'000, &esperando, [] {
+            qCritical() << "[smoke] FALLA: la partida de la fase D no llegó a esperar a nadie";
+            std::exit(1);
+        });
+        aMedias->iniciarPartidaLocal("Humano", 2, 6, 20, 500, 0, false, 0, 0, false, false);
+        esperando.exec();
+        std::atomic<bool> cerrado{false};
+        std::thread vigilante([&cerrado] {
+            for (int i = 0; i < 100 && !cerrado; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (cerrado) return;
+            qCritical() << "[smoke] FALLA: cerrar con una partida a medias se queda colgado";
+            std::_Exit(1);
+        });
+        aMedias.reset();
+        cerrado = true;
+        vigilante.join();
+        qInfo() << "[smoke] cerrar con la partida a medias: OK";
     }
     qInfo() << "[smoke] OK -- partida local, guardado, listado y recarga completos.";
     return rc;

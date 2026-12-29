@@ -42,6 +42,8 @@ const char* msgTypeStr(MsgType t) {
       return "JOIN_GAME";
     case MsgType::LISTAR_SALAS:
       return "LISTAR_SALAS";
+    case MsgType::ORIGEN_WEB:
+      return "ORIGEN_WEB";
     case MsgType::ACTION:
       return "ACTION";
     case MsgType::CHAT:
@@ -66,6 +68,10 @@ const char* msgTypeStr(MsgType t) {
       return "CHANGE_USERNAME";
     case MsgType::CHANGE_PASSWORD:
       return "CHANGE_PASSWORD";
+    case MsgType::RECUPERAR_PASSWORD:
+      return "RECUPERAR_PASSWORD";
+    case MsgType::CREAR_CODIGO_RECUPERACION:
+      return "CREAR_CODIGO_RECUPERACION";
     case MsgType::CONSULTAR_RANKING:
       return "CONSULTAR_RANKING";
     case MsgType::CONSULTAR_ESTADISTICAS:
@@ -154,6 +160,18 @@ const char* msgTypeStr(MsgType t) {
       return "ADMIN_FABRICAR_CUENTAS";
     case MsgType::ADMIN_BORRAR_CUENTAS_PRUEBA:
       return "ADMIN_BORRAR_CUENTAS_PRUEBA";
+    case MsgType::CONSULTAR_TEMPORADA:
+      return "CONSULTAR_TEMPORADA";
+    case MsgType::TEMPORADA_ACTUAL:
+      return "TEMPORADA_ACTUAL";
+    case MsgType::MARCAR_TEMPORADA_VISTA:
+      return "MARCAR_TEMPORADA_VISTA";
+    case MsgType::RECLAMAR_RETO_TEMPORADA:
+      return "RECLAMAR_RETO_TEMPORADA";
+    case MsgType::ADMIN_TEMPORADA:
+      return "ADMIN_TEMPORADA";
+    case MsgType::ADMIN_CODIGO_RECUPERACION:
+      return "ADMIN_CODIGO_RECUPERACION";
     case MsgType::SUBIR_FOTO_PERFIL:
       return "SUBIR_FOTO_PERFIL";
     case MsgType::CONSULTAR_FOTO_PERFIL:
@@ -182,6 +200,7 @@ MsgType strToMsgType(const std::string& s) {
   if (s == "CREATE_GAME") return MsgType::CREATE_GAME;
   if (s == "JOIN_GAME") return MsgType::JOIN_GAME;
   if (s == "LISTAR_SALAS") return MsgType::LISTAR_SALAS;
+  if (s == "ORIGEN_WEB") return MsgType::ORIGEN_WEB;
   if (s == "ACTION") return MsgType::ACTION;
   if (s == "CHAT") return MsgType::CHAT;
   if (s == "LISTAR_GUARDADAS") return MsgType::LISTAR_GUARDADAS;
@@ -194,6 +213,8 @@ MsgType strToMsgType(const std::string& s) {
   if (s == "LOGOUT") return MsgType::LOGOUT;
   if (s == "CHANGE_USERNAME") return MsgType::CHANGE_USERNAME;
   if (s == "CHANGE_PASSWORD") return MsgType::CHANGE_PASSWORD;
+  if (s == "RECUPERAR_PASSWORD") return MsgType::RECUPERAR_PASSWORD;
+  if (s == "CREAR_CODIGO_RECUPERACION") return MsgType::CREAR_CODIGO_RECUPERACION;
   if (s == "CONSULTAR_RANKING") return MsgType::CONSULTAR_RANKING;
   if (s == "CONSULTAR_ESTADISTICAS") return MsgType::CONSULTAR_ESTADISTICAS;
   if (s == "SINCRONIZAR_XP_OFFLINE") return MsgType::SINCRONIZAR_XP_OFFLINE;
@@ -238,6 +259,12 @@ MsgType strToMsgType(const std::string& s) {
   if (s == "ADMIN_CONCEDER_ITEM") return MsgType::ADMIN_CONCEDER_ITEM;
   if (s == "ADMIN_FABRICAR_CUENTAS") return MsgType::ADMIN_FABRICAR_CUENTAS;
   if (s == "ADMIN_BORRAR_CUENTAS_PRUEBA") return MsgType::ADMIN_BORRAR_CUENTAS_PRUEBA;
+  if (s == "CONSULTAR_TEMPORADA") return MsgType::CONSULTAR_TEMPORADA;
+  if (s == "TEMPORADA_ACTUAL") return MsgType::TEMPORADA_ACTUAL;
+  if (s == "MARCAR_TEMPORADA_VISTA") return MsgType::MARCAR_TEMPORADA_VISTA;
+  if (s == "RECLAMAR_RETO_TEMPORADA") return MsgType::RECLAMAR_RETO_TEMPORADA;
+  if (s == "ADMIN_TEMPORADA") return MsgType::ADMIN_TEMPORADA;
+  if (s == "ADMIN_CODIGO_RECUPERACION") return MsgType::ADMIN_CODIGO_RECUPERACION;
   if (s == "SUBIR_FOTO_PERFIL") return MsgType::SUBIR_FOTO_PERFIL;
   if (s == "CONSULTAR_FOTO_PERFIL") return MsgType::CONSULTAR_FOTO_PERFIL;
   if (s == "FOTO_PERFIL_ACTUAL") return MsgType::FOTO_PERFIL_ACTUAL;
@@ -482,4 +509,95 @@ std::string sanitizarNombreArchivo(const std::string& crudo) {
   return sinDobles;
 }
 
+namespace {
+
+/// ¿@p s son 4 grupos decimales de 0-255 separados por puntos?
+bool esIpv4(const std::string& s) {
+  int grupos = 0;
+  std::size_t i = 0;
+  while (i <= s.size()) {
+    std::size_t fin = s.find('.', i);
+    if (fin == std::string::npos) fin = s.size();
+    const std::size_t largo = fin - i;
+    if (largo == 0 || largo > 3) return false;
+    int valor = 0;
+    for (std::size_t k = i; k < fin; ++k) {
+      if (s[k] < '0' || s[k] > '9') return false;
+      valor = valor * 10 + (s[k] - '0');
+    }
+    if (valor > 255) return false;
+    ++grupos;
+    if (fin == s.size()) break;
+    i = fin + 1;
+    if (i == s.size()) return false;  // termina en '.'
+  }
+  return grupos == 4;
+}
+
+/// ¿@p s tiene la forma de una IPv6? Comprobación estructural, no exhaustiva:
+/// grupos de hasta 4 hexadecimales separados por ':', como mucho un "::", y un
+/// último grupo que puede ser una IPv4 (direcciones mapeadas, ::ffff:1.2.3.4).
+bool esIpv6(const std::string& s) {
+  if (s.find(':') == std::string::npos || s.size() < 2) return false;
+  // "::" (el atajo de ceros) puede aparecer UNA vez, y ":::" nunca. Contar
+  // grupos vacíos no basta: "::1" deja dos vacíos y es válido, mientras
+  // "2001:db8:::1" deja dos y no lo es.
+  if (s.find(":::") != std::string::npos) return false;
+  std::size_t dobles = 0;
+  for (std::size_t k = s.find("::"); k != std::string::npos; k = s.find("::", k + 2)) ++dobles;
+  if (dobles > 1) return false;
+  int grupos = 0;
+  std::size_t i = 0;
+  while (i <= s.size()) {
+    std::size_t fin = s.find(':', i);
+    if (fin == std::string::npos) fin = s.size();
+    const std::string grupo = s.substr(i, fin - i);
+    if (grupo.empty()) {
+      // Hueco del "::", ya validado arriba: no cuenta como grupo.
+    } else if (grupo.find('.') != std::string::npos) {
+      if (fin != s.size() || !esIpv4(grupo)) return false;  // la IPv4 solo al final
+      grupos += 2;
+    } else {
+      if (grupo.size() > 4) return false;
+      for (char c : grupo) {
+        const bool digito = c >= '0' && c <= '9';
+        const bool hex = (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        if (!digito && !hex) return false;
+      }
+      ++grupos;
+    }
+    if (fin == s.size()) break;
+    i = fin + 1;
+  }
+  return grupos <= 8;
+}
+
+}  // namespace
+
+std::string sanitizarIp(const std::string& crudo) {
+  // Todo o nada: si no TIENE FORMA de dirección, se devuelve vacío y el
+  // servidor no registra nada. Antes esto filtraba carácter a carácter y las
+  // letras a-f de cualquier palabra sobrevivían ("[Dispatcher] Sala creada"
+  // quedaba en "Daceaaceada:faa"), lo cual era seguro pero ilegible.
+  constexpr std::size_t MAX_LEN = 45;  // IPv4 mapeada en IPv6 con zona, el caso más largo
+  if (crudo.empty() || crudo.size() > MAX_LEN) return "";
+
+  // Zona de IPv6 ("fe80::1%eth0"): nombre de interfaz, letras/dígitos/_/-/.
+  std::string base = crudo;
+  std::string zona;
+  const std::size_t pct = crudo.find('%');
+  if (pct != std::string::npos) {
+    base = crudo.substr(0, pct);
+    zona = crudo.substr(pct + 1);
+    if (zona.empty() || zona.size() > 15) return "";
+    for (char c : zona) {
+      const bool alfa = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+      const bool digito = c >= '0' && c <= '9';
+      if (!alfa && !digito && c != '_' && c != '-' && c != '.') return "";
+    }
+  }
+  if (esIpv4(base)) return zona.empty() ? base : "";  // una IPv4 no lleva zona
+  if (esIpv6(base)) return zona.empty() ? base : base + "%" + zona;
+  return "";
+}
 }  // namespace net

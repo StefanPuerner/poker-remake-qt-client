@@ -10,15 +10,14 @@ import QtQuick
 import QtQuick.Controls
 import PokerQuickMobile
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     padding: 20 * Tema.escala
-    onOpened: EstadoOverlays.popupActivo = popup
-    onClosed: if (EstadoOverlays.popupActivo === popup) EstadoOverlays.popupActivo = null
+    width: Math.min(640 * Tema.escala, (parent ? parent.width : 640) - 32 * Tema.escala)
 
     // Volumen y grupos silenciados viven en "ventana" (Main.qml) -- esto solo
     // los refleja y pide cambios por señal, mismo esquema que PopupTapete.
@@ -39,101 +38,64 @@ Popup {
         return popup.sonidosSilenciados.split(",").indexOf(grupo) >= 0;
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
-    // El contenido (título + volumen + diagnóstico + 6 grupos + cerrar) no cabe entero
-    // en un móvil en landscape (pantalla corta) -- envuelto en Flickable con tope de
-    // alto, mismo patrón que PopupPerfilJugador.qml (el otro popup con contenido largo).
-    contentItem: Flickable {
-        implicitWidth: 300 * Tema.escala
-        implicitHeight: Math.min(contenidoSonidosMovil.height,
-                                  (popup.parent ? popup.parent.height : 480 * Tema.escala) - 80 * Tema.escala)
-        contentWidth: width
-        contentHeight: contenidoSonidosMovil.height
-        clip: true
-
-        Column {
-        id: contenidoSonidosMovil
-        width: parent.width
-        spacing: 14 * Tema.escala
-
-        Text {
-            text: Idioma.t("ajustes_sonidos_titulo")
-            color: Tema.colorTexto
-            font.family: Tema.fuenteElegante
-            font.pixelSize: 16 * Tema.escala
+    contentItem: Column {
+        spacing: 8 * Tema.escala
+        CabeceraPopup {
+            width: popup.availableWidth
+            texto: Idioma.t("sonidos_titulo")
+            onCerrar: popup.close()
         }
-
         Row {
-            width: parent.width
-            spacing: 10 * Tema.escala
+            width: popup.availableWidth
+            spacing: 12 * Tema.escala
             Text {
+                id: rotuloVolumen
                 anchors.verticalCenter: parent.verticalCenter
                 text: Idioma.t("ajustes_sonidos_volumen")
-                color: Tema.colorTextoTenue
-                font.pixelSize: 12 * Tema.escala
+                color: Tema.colorTexto
+                font.pixelSize: 16 * Tema.escala
+                font.family: Tema.fuenteElegante
             }
-            Slider {
-                width: parent.width - 100 * Tema.escala
+            Deslizador {
+                width: parent.width - rotuloVolumen.width - botonProbar.width - 2 * parent.spacing
                 anchors.verticalCenter: parent.verticalCenter
-                from: 0
-                to: 1
-                value: popup.volumen
-                onMoved: popup.volumenCambiado(value)
-            }
-        }
-
-        Row {
-            width: parent.width
-            spacing: 10 * Tema.escala
-            Text {
-                width: parent.width - botonProbarSonidoMovil.width - parent.spacing
-                anchors.verticalCenter: parent.verticalCenter
-                text: Idioma.tf("ajustes_sonidos_diagnostico", [popup.diagListos, popup.diagErrores, popup.diagReproducidos])
-                color: Tema.colorTextoMuyTenue
-                font.pixelSize: 11 * Tema.escala
-                wrapMode: Text.WordWrap
+                paso: 0.05
+                valor: popup.volumen
+                onMovido: (valor) => popup.volumenCambiado(valor)
             }
             BotonContorno {
-                id: botonProbarSonidoMovil
+                id: botonProbar
                 anchors.verticalCenter: parent.verticalCenter
                 text: Idioma.t("ajustes_sonidos_probar")
                 onClicked: popup.probarSonido()
             }
         }
-
-        Repeater {
-            model: ["cartas", "fichas", "allin", "resultado", "retirarse", "turno"]
-            delegate: Row {
-                id: filaGrupoSonidoMovil
-                required property string modelData
-                width: parent.width
-                Text {
-                    width: parent.width - 46 * Tema.escala
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: Idioma.t("sonido_grupo_" + filaGrupoSonidoMovil.modelData)
-                    color: Tema.colorTextoTenue
-                    font.pixelSize: 12 * Tema.escala
-                    wrapMode: Text.WordWrap
-                }
-                Interruptor {
-                    anchors.verticalCenter: parent.verticalCenter
-                    activo: !popup.grupoSilenciado(filaGrupoSonidoMovil.modelData)
-                    onAlternado: popup.grupoAlternado(filaGrupoSonidoMovil.modelData)
+        Text {
+            // Solo cuando algo falla: si todo está cargado no aporta nada.
+            visible: popup.diagErrores > 0
+            width: popup.availableWidth
+            wrapMode: Text.WordWrap
+            text: Idioma.tf("ajustes_sonidos_diagnostico", [popup.diagListos, popup.diagErrores, popup.diagReproducidos])
+            color: Tema.colorPeligroTexto
+            font.pixelSize: 14 * Tema.escala
+        }
+        Grid {
+            id: grupos
+            width: popup.availableWidth
+            columns: 2
+            columnSpacing: 26 * Tema.escala
+            rowSpacing: 2 * Tema.escala
+            Repeater {
+                model: ["cartas", "fichas", "allin", "resultado", "retirarse", "turno"]
+                delegate: FilaAjuste {
+                    required property string modelData
+                    width: (grupos.width - grupos.columnSpacing) / 2
+                    texto: Idioma.t("sonido_grupo_" + modelData)
+                    activo: !popup.grupoSilenciado(modelData)
+                    onAlternado: popup.grupoAlternado(modelData)
                 }
             }
-        }
-
-        BotonRelleno {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Idioma.t("boton_cerrar")
-            onClicked: popup.close()
-        }
         }
     }
 }

@@ -1,31 +1,26 @@
-// PopupInvitarAmigos.qml — invita a un amigo CONECTADO ahora mismo a la
-// sala actual. Vive en la sala de espera, junto a "Código para invitar"
-// (decisión de producto ya confirmada, ver el plan "Cerrar Social v1"),
-// no en la pestaña Social.
+// PopupInvitarAmigos.qml — mismo rol que el de escritorio (ver
+// src/client-qt/qml/PopupInvitarAmigos.qml): invita a un amigo CONECTADO
+// ahora mismo a la sala actual, desde el Lobby.
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    width: Math.min(360 * Tema.escala, (parent ? parent.width : 360) - 60 * Tema.escala)
-    padding: 20 * Tema.escala
+    width: Math.min(430 * Tema.escala, (parent ? parent.width : 430) - 40 * Tema.escala)
+    padding: 18 * Tema.escala
 
     property string servidorHost
     property int servidorPuerto
     property string salaId
-    // El mismo modeloAmigos que ya carga la pestaña Social (ListModel de
-    // Main.qml) -- reutilizado en vez de mantener una copia propia.
     property var listaAmigos
 
-    // Filtro ESTRICTO a "CONECTADO" -- NO "!== DESCONECTADO". Un amigo
-    // EN_PARTIDA nunca es alcanzable por el socket de presencia (se cierra
-    // en cuanto entra a una sala, ver el plan), así que invitarlo fallaría
-    // sin más explicación.
+    // Solo quien está en los menús: a quien juega no se le interrumpe, y el servidor tampoco le
+    // pasaría la invitación.
     property var amigosConectados: []
     function recalcularAmigosConectados() {
         var out = [];
@@ -37,22 +32,20 @@ Popup {
     }
 
     property string mensajeEstado: ""
+    // Aquí y no en la fila: la lista se rehace cada vez que alguien entra o sale.
+    property var invitados: []
 
-    /// Refresca la lista de amigos (para tener presencia al día) y abre.
     function abrir() {
         mensajeEstado = "";
+        invitados = [];
         redcliente.listarAmigos(servidorHost, servidorPuerto);
         popup.open();
     }
 
-    // modeloAmigos.clear()+append() (ver Main.qml::onAmigosActualizados)
-    // siempre pasa por count=0 antes de repoblarse, así que reaccionar a
-    // countChanged del modelo en sí es más fiable que escuchar la señal de
-    // red directamente -- no depende del orden relativo entre los
-    // Connections de este popup y los de Main.qml sobre esa misma señal.
     Connections {
         target: popup.listaAmigos
         function onCountChanged() { popup.recalcularAmigosConectados(); }
+        function onDataChanged() { popup.recalcularAmigosConectados(); }
     }
     Connections {
         target: redcliente
@@ -60,74 +53,86 @@ Popup {
         function onInvitacionError(mensaje) { popup.mensajeEstado = mensaje; }
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
-        spacing: 12 * Tema.escala
+        spacing: 10 * Tema.escala
 
-        Text {
-            width: parent.width
-            text: Idioma.t("titulo_invitar_sala")
-            color: Tema.colorTexto
-            font.family: Tema.fuenteElegante
-            font.bold: true
-            font.pixelSize: 16 * Tema.escala
+        CabeceraPopup {
+            width: popup.availableWidth
+            texto: Idioma.t("titulo_invitar_sala")
+            onCerrar: popup.close()
         }
-
         Text {
-            width: parent.width
+            width: popup.availableWidth
             visible: popup.amigosConectados.length === 0
             wrapMode: Text.WordWrap
             text: Idioma.t("vacio_amigos_conectados")
             color: Tema.colorTextoTenue
-            font.pixelSize: 12 * Tema.escala
+            font.pixelSize: 16 * Tema.escala
+            font.family: Tema.fuenteElegante
         }
-
-        Repeater {
+        ListView {
+            id: lista
+            visible: count > 0
+            width: popup.availableWidth
+            height: Math.min(contentHeight, (popup.parent ? popup.parent.height : 400) * 0.55)
+            clip: true
+            spacing: 7 * Tema.escala
             model: popup.amigosConectados
-            delegate: Row {
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: IndicadorFino {}
+            delegate: MarcoHueco {
+                id: amigo
                 required property var modelData
-                width: 320 * Tema.escala
-                height: 40 * Tema.escala
-                spacing: 10 * Tema.escala
+                readonly property bool invitado: popup.invitados.indexOf(modelData.accountId) !== -1
+                width: lista.width
+                height: 60 * Tema.escala
                 Avatar {
+                    id: suAvatar
+                    x: 14 * Tema.escala
                     anchors.verticalCenter: parent.verticalCenter
-                    letra: modelData.username.length > 0 ? modelData.username.charAt(0).toUpperCase() : "?"
-                    accountId: modelData.accountId
-                    tamano: 28 * Tema.escala
+                    tamano: 34 * Tema.escala
+                    letra: amigo.modelData.username.charAt(0).toUpperCase()
+                    accountId: amigo.modelData.accountId
                 }
                 Text {
+                    anchors.left: suAvatar.right
+                    anchors.leftMargin: 13 * Tema.escala
+                    anchors.right: botonInvitar.left
+                    anchors.rightMargin: 8 * Tema.escala
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 180 * Tema.escala
-                    text: modelData.username
-                    color: Tema.colorTexto
-                    font.pixelSize: 13 * Tema.escala
                     elide: Text.ElideRight
+                    text: amigo.modelData.username
+                    color: Tema.colorTexto
+                    font.pixelSize: 18 * Tema.escala
+                    font.bold: true
+                    font.family: Tema.fuenteElegante
                 }
                 BotonContorno {
+                    id: botonInvitar
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8 * Tema.escala
                     anchors.verticalCenter: parent.verticalCenter
-                    text: Idioma.t("boton_invitar")
+                    implicitHeight: 44 * Tema.escala
+                    enabled: !amigo.invitado
+                    text: Idioma.t(amigo.invitado ? "estado_solicitud_enviada" : "boton_invitar")
                     onClicked: {
                         popup.mensajeEstado = "";
+                        popup.invitados = popup.invitados.concat([amigo.modelData.accountId]);
                         redcliente.invitarASala(popup.servidorHost, popup.servidorPuerto,
-                                                 modelData.accountId, popup.salaId);
+                                                amigo.modelData.accountId, popup.salaId);
                     }
                 }
             }
         }
-
         Text {
             visible: popup.mensajeEstado !== ""
-            width: parent.width
+            width: popup.availableWidth
             wrapMode: Text.WordWrap
             text: Idioma.t(popup.mensajeEstado)
-            color: Tema.colorTextoTenue
-            font.pixelSize: 12 * Tema.escala
+            color: Tema.colorOroTexto
+            font.pixelSize: 15 * Tema.escala
+            font.family: Tema.fuenteElegante
         }
     }
 }

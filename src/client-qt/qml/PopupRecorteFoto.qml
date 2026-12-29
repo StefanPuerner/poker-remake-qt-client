@@ -1,4 +1,6 @@
-// PopupRecorteFoto.qml -- ajuste de una foto antes de subirla. Dos formas
+// PopupRecorteFoto.qml -- ajuste de una foto antes de subirla. Mismo
+// rol y lógica que el de escritorio (ver src/client-qt/qml/PopupRecorteFoto.qml),
+// solo cambian las medidas para pantalla táctil. Dos formas
 // (2026-10-03):
 //  - "circulo" (avatar): cuadrado 1:1, el avatar lo pinta circular después.
 //  - "pastilla" (tapete de mesa): la proporción de la pastilla donde se ve la
@@ -14,13 +16,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
 
-Popup {
+PopupRoyal {
     id: popup
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    width: Math.min(340 * Tema.escala, (parent ? parent.width : 340) - 60 * Tema.escala)
+    width: Math.min(320 * Tema.escala, (parent ? parent.width : 320) - 40 * Tema.escala)
     padding: 20 * Tema.escala
 
     property url archivo
@@ -29,7 +31,12 @@ Popup {
     readonly property real relacion: forma === "pastilla" ? 2.0 : 1.0
     // Tamaño del visor en píxeles de pantalla. Su relación de aspecto es la
     // del recorte; el alto sale de la relación, no se fija aparte.
-    readonly property real visorW: (forma === "pastilla" ? 300 : 260) * Tema.escala
+    // Tamaño del visor según la altura de la pantalla (2026-10-04): en un móvil
+    // horizontal el popup tiene que caber entero, con los botones visibles.
+    readonly property real visorLado: Math.max(120 * Tema.escala,
+        Math.min(240 * Tema.escala, (parent ? parent.height : 400) - 200 * Tema.escala))
+    readonly property real visorW: forma === "pastilla"
+        ? Math.min(280 * Tema.escala, visorLado * 1.4) : visorLado
     readonly property real visorH: visorW / relacion
     property real zoom: 1.0
     property real despX: 0
@@ -63,12 +70,6 @@ Popup {
         popup.open();
     }
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorAccent
-    }
 
     contentItem: Column {
         width: popup.availableWidth
@@ -80,18 +81,10 @@ Popup {
             text: Idioma.t("titulo_ajustar_foto")
             color: Tema.colorTexto
             font.family: Tema.fuenteElegante
+            font.pixelSize: 22 * Tema.escala
             font.bold: true
-            font.pixelSize: 16 * Tema.escala
         }
 
-        Text {
-            width: parent.width
-            wrapMode: Text.WordWrap
-            horizontalAlignment: Text.AlignHCenter
-            text: Idioma.t("texto_ajustar_foto_ayuda")
-            color: Tema.colorTextoTenue
-            font.pixelSize: 12 * Tema.escala
-        }
 
         // Visor: la foto va por detrás, recortada a la forma (círculo o
         // pastilla) con una máscara -- la misma técnica que el paño de la
@@ -182,7 +175,7 @@ Popup {
                 anchors.verticalCenter: parent.verticalCenter
                 text: Idioma.t("texto_zoom_foto")
                 color: Tema.colorTextoTenue
-                font.pixelSize: 12 * Tema.escala
+                font.pixelSize: 15 * Tema.escala
             }
             Slider {
                 id: zoomSlider

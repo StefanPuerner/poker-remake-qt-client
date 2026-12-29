@@ -69,55 +69,6 @@ enum class DificultadBots {
 /// no, se ignora y se crean bots locales normales.
 enum class TipoBots { LOCAL, IA };
 
-/**
- * @brief Historial estadístico de un rival observado (solo en dificultad EXPERTO).
- *
- * Acumula datos de comportamiento a lo largo de la partida para que el bot
- * pueda estimar el rango y la agresividad del rival.
- */
-struct PerfilJugador {
-  int manosTotal    = 0;  ///< Manos en las que se ha observado al jugador.
-  int manosVPIP     = 0;  ///< Manos con apuesta/call voluntarios (Voluntary Put In Pot).
-  int raisesTotal   = 0;
-  int callsTotal    = 0;
-  int foldsARaise   = 0;  ///< Veces que foldeó ante una apuesta/raise.
-  int vecesRaised   = 0;  ///< Veces que enfrentó una apuesta/raise.
-  int preflopRaises = 0;
-  int apuestasTotal = 0;     ///< Apuestas/subidas con importe conocido (para medir su tamaño).
-  int apuestasPequenas = 0;  ///< De ellas, las de menos de ~45% del bote ("sondeos").
-  bool vpipEstaMano = false;  ///< Flag temporal para no contar VPIP dos veces en la misma mano.
-
-  static constexpr int MIN_MUESTRAS = 6;
-
-  /// @return true si hay suficientes muestras para que el perfil sea estadísticamente fiable.
-  bool esConfiable() const { return manosTotal >= MIN_MUESTRAS; }
-
-  /// Voluntary Put money In Pot: fracción de manos en las que el jugador entra voluntariamente.
-  float VPIP() const {
-    return manosTotal == 0 ? 0.5f
-                           : static_cast<float>(manosVPIP) / manosTotal;
-  }
-
-  /// Aggression Factor: raises / (raises + calls). Alto = agresivo.
-  float agresividad() const {
-    int activas = raisesTotal + callsTotal;
-    return activas == 0 ? 0.5f
-                        : static_cast<float>(raisesTotal) / activas;
-  }
-
-  /// Fold To Raise: porcentaje de veces que cede ante presión. Alto = bluffeable.
-  float foldToRaise() const {
-    return vecesRaised == 0 ? 0.5f
-                            : static_cast<float>(foldsARaise) / vecesRaised;
-  }
-
-  /// Pre-Flop Raise %: frecuencia con la que sube antes del flop.
-  float PFR() const {
-    return manosTotal == 0 ? 0.3f
-                           : static_cast<float>(preflopRaises) / manosTotal;
-  }
-};
-
 /// Configuración de las reglas de la partida (pasada al constructor de Partida).
 struct ReglasJuego {
   TipoLimite     tipoLimite     = TipoLimite::SIN_LIMITE;
@@ -176,6 +127,118 @@ struct Accion {
 };
 
 /**
+ * @brief Lo que un bot ha visto hacer a otro jugador en esta partida.
+ *
+ * Cada frecuencia guarda también las OCASIONES que tuvo: "subió 5 veces" no dice
+ * nada sin saber de cuántas. Retirarse o igualar ante la ciega grande no cuenta
+ * como responder a una subida, ni un all-in que solo iguala como subir.
+ */
+struct PerfilJugador {
+  int manosTotal    = 0;  ///< Manos en las que se ha observado al jugador.
+  int manosVPIP     = 0;  ///< Manos en las que puso fichas por voluntad propia.
+  int raisesTotal   = 0;
+  int callsTotal    = 0;
+  int foldsARaise   = 0;  ///< Veces que se retiró ante una apuesta o subida.
+  int vecesRaised   = 0;  ///< Veces que se enfrentó a una apuesta o subida.
+  // Antes del flop.
+  int preSinSubida  = 0;  ///< Le tocó sin que nadie hubiera subido...
+  int preAbre       = 0;  ///< ...y subió.
+  int preAnteSubida = 0;  ///< Le tocó con una subida delante...
+  int preResube     = 0;  ///< ...y volvió a subir...
+  int prePaga       = 0;  ///< ...o la igualó.
+  int preEnormes    = 0;  ///< Subidas desproporcionadas o all-in antes del flop.
+  // Después del flop.
+  int postLibre     = 0;  ///< Le tocó sin apuesta que igualar...
+  int postApuesta   = 0;  ///< ...y apostó.
+  int postAnte      = 0;  ///< Le tocó con una apuesta delante...
+  int postRetira    = 0;  ///< ...y se retiró...
+  int postResube    = 0;  ///< ...o subió.
+  bool vpipEstaMano = false;  ///< Para no contar VPIP dos veces en la misma mano.
+
+  static constexpr int MIN_MUESTRAS = 6;
+
+  /// @return true si hay suficientes manos para enseñar el perfil a alguien.
+  bool esConfiable() const { return manosTotal >= MIN_MUESTRAS; }
+
+  float VPIP() const {
+    return manosTotal == 0 ? 0.5f : static_cast<float>(manosVPIP) / manosTotal;
+  }
+
+  /// Subidas / (subidas + igualadas).
+  float agresividad() const {
+    int activas = raisesTotal + callsTotal;
+    return activas == 0 ? 0.5f : static_cast<float>(raisesTotal) / activas;
+  }
+
+  /// Fracción de veces que cede ante una apuesta. Alto = se le puede farolear.
+  float foldToRaise() const {
+    return vecesRaised == 0 ? 0.5f : static_cast<float>(foldsARaise) / vecesRaised;
+  }
+
+  void empezarMano() {
+    ++manosTotal;
+    vpipEstaMano = false;
+  }
+
+  /// @param hayApuesta Tenía delante una apuesta o subida (la ciega no lo es).
+  /// @param cantidad   Fichas que puso; @param boteAntes el bote justo antes.
+  void registrar(TipoAccion accion, Rondas ronda, bool hayApuesta, int cantidad, int boteAntes) {
+    const bool sube = accion == TipoAccion::RAISE || accion == TipoAccion::ALL_IN;
+    const bool iguala = accion == TipoAccion::CALL;
+    const bool retira = accion == TipoAccion::FOLD;
+    if ((sube || iguala) && !vpipEstaMano) {
+      ++manosVPIP;
+      vpipEstaMano = true;
+    }
+    if (sube) ++raisesTotal;
+    if (iguala) ++callsTotal;
+    if (hayApuesta) {
+      ++vecesRaised;
+      if (retira) ++foldsARaise;
+    }
+    if (ronda == Rondas::PREFLOP) {
+      if (hayApuesta) {
+        ++preAnteSubida;
+        if (sube) ++preResube;
+        if (iguala) ++prePaga;
+      } else {
+        ++preSinSubida;
+        if (sube) ++preAbre;
+      }
+      if (sube && (accion == TipoAccion::ALL_IN || cantidad > 4 * boteAntes)) ++preEnormes;
+    } else if (hayApuesta) {
+      ++postAnte;
+      if (retira) ++postRetira;
+      if (sube) ++postResube;
+    } else {
+      ++postLibre;
+      if (sube) ++postApuesta;
+    }
+  }
+};
+
+/// Una acción de la mano en curso (ver GameState::historialMano).
+struct JugadaMano {
+  std::string nombre;
+  Rondas      ronda = Rondas::PREFLOP;
+  TipoAccion  tipo = TipoAccion::CHECK;  ///< Un all-in que solo iguala consta como CALL.
+  int         aPagar = 0;                ///< Lo que le faltaba para igualar.
+  int         cantidad = 0;              ///< Fichas que puso.
+  int         boteAntes = 0;
+  int         apuestaTotal = 0;          ///< Apuesta más alta de la ronda después de su acción.
+  int         subidasAntes = 0;          ///< Apuestas y subidas de esta ronda antes de la suya.
+};
+
+/// Un rival que sigue en la mano (ver GameState::rivales).
+struct RivalEnMano {
+  std::string nombre;
+  int         saldo = 0;
+  int         apuestaRonda = 0;
+  bool        allIn = false;
+  bool        despuesDeMi = false;  ///< Habla después que yo en las calles tras el flop.
+};
+
+/**
  * @brief Fotografía del estado público de la mesa en el momento del turno.
  *
  * Se pasa a decidirAccion() tanto en modo local (Bot/Persona) como en modo
@@ -201,6 +264,11 @@ struct GameState {
   /// empezar cada ronda nueva; Persona/NetworkPlayer/Bot no lo usan. Al
   /// final a propósito, por la misma razón que TipoBots en ReglasJuego.
   std::vector<std::string> historialRonda;
+  /// Todo lo que ha hecho cada uno en ESTA mano (sin las ciegas), en orden: de aquí
+  /// deducen los bots qué puede llevar cada rival.
+  std::vector<JugadaMano> historialMano;
+  /// Los demás que siguen en la mano, incluidos los que ya están all-in.
+  std::vector<RivalEnMano> rivales;
 };
 
 // ── Estructuras de persistencia ───────────────────────────────────────────────

@@ -8,6 +8,13 @@
 // color a gusto casi garantiza mesas feas (decisión ya tomada, ver
 // docs/plan-tienda-v2.md §1.2).
 //
+// QUIÉN PINTA QUÉ (desde el rediseño de 2026-12): este fichero decide los
+// colores y las densidades; el dibujo es assets/shaders/mesa.frag, una sola
+// pasada para todas las combinaciones (paño del tema, los 8 colores, los 5
+// dibujos, madera, foto; con canto básico o de madera). Regla: cualquier
+// combinación comprada O básica tiene que verse terminada. Por eso, sin borde
+// equipado, la mesa lleva un canto de cuero del MISMO color que el paño.
+//
 // ESCALA: ni la madera ni los dibujos se estiran para llenar la mesa (se veía
 // "creado a escala pequeña" en una mesa grande). La madera se pinta a tamaño
 // casi real y se recorta a la pastilla; los dibujos son teselas que se
@@ -15,7 +22,6 @@
 // tiene MÁS veta y MÁS dibujo, con la misma densidad por píxel.
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Effects
 
 Item {
     id: tapete
@@ -36,6 +42,27 @@ Item {
     // pone Mesa.qml (la foto del anfitrión, o la propia en Personalizar) y
     // queda "" mientras no esté descargada: entonces se ve el paño de base.
     property string fotoBase64: ""
+
+    // ── Temporada ────────────────────────────────────────────────────────
+    // "t_<tema>_pano" (solo el paño), "t_<tema>_campeon_<puesto>" (paño con el puesto
+    // bordado y, si no hay otro borde puesto, también el canto) y "t_<tema>_borde". Los
+    // pinta TapeteTemporada.qml encima de la mesa de siempre.
+    /// En la partida: brasas, relámpagos y chispas. Apagado, la mesa se pinta una vez.
+    property bool animado: false
+    property point centroEmblema: Qt.point(width / 2, height / 2)
+    property real altoEmblema: height * 0.42
+    readonly property var _temporadaPano: Temporadas.leer(preset)
+    readonly property bool esCampeon: _temporadaPano !== null && _temporadaPano.pieza === "campeon"
+    readonly property string temaPano: _temporadaPano !== null && (esCampeon || _temporadaPano.pieza === "pano") ? _temporadaPano.tema : ""
+    readonly property string temaCanto: bordePreset !== "" ? Temporadas.temaSi(bordePreset, "borde") : esCampeon ? temaPano : ""
+
+    // ── Forma ────────────────────────────────────────────────────────────
+    // false: la píldora de siempre, que llena el Item. true: una elipse con
+    // centro y radios propios, normalmente mayor que el Item (la mesa del
+    // móvil, que se sale por arriba y por los lados); el canto llena el resto.
+    property bool elipse: false
+    property point centro: Qt.point(width / 2, height / 2)
+    property size radios: Qt.size(width / 2, height / 2)
 
     // "preset" = "tipo" o "tipo:variante" (p. ej. "tapete_rombos:granate",
     // "tapete_madera:nogal"). El TIPO es lo que se compra (la textura); el color
@@ -82,7 +109,8 @@ Item {
         "tapete_azul": "tapete_puntos:azul", "tapete_grafito": "tapete_rombos:grafito",
         "tapete_taberna": "tapete_rombos:taberna", "tapete_porcelana": "tapete_palos:porcelana"
     })
-    readonly property string presetEfectivo: codigosAntiguos[preset] || preset
+    // La mesa de campeón de la temporada 0 va sobre el paño verde de rombos del juego.
+    readonly property string presetEfectivo: temaPano === "origen" ? "tapete_rombos:verde" : codigosAntiguos[preset] || preset
     readonly property string tipoId: presetEfectivo.indexOf(":") >= 0 ? presetEfectivo.split(":")[0] : presetEfectivo
     readonly property string variante: presetEfectivo.indexOf(":") >= 0 ? presetEfectivo.split(":")[1] : ""
     readonly property var estilo: {
@@ -104,8 +132,8 @@ Item {
     // Borde -- mismo formato "codigo:variante" que la base, mismas 3
     // maderas (borde_madera no tiene tipos propios: solo existe uno).
     readonly property string bordeTipoId: bordePreset.indexOf(":") >= 0 ? bordePreset.split(":")[0] : bordePreset
-    readonly property string bordeVariante: bordePreset.indexOf(":") >= 0 ? bordePreset.split(":")[1] : ""
-    readonly property bool conBorde: bordeTipoId === "borde_madera"
+    readonly property string bordeVariante: temaCanto === "origen" ? "roble_oscuro" : bordePreset.indexOf(":") >= 0 ? bordePreset.split(":")[1] : ""
+    readonly property bool conBorde: bordeTipoId === "borde_madera" || temaCanto !== ""
     readonly property bool esFoto: preset === "tapete_foto"
     readonly property bool mostrandoFoto: esFoto && fotoBase64 !== "" && !miniatura
     readonly property var estiloBorde: conBorde ? (maderas[bordeVariante] || maderas["roble"]) : null
@@ -125,249 +153,129 @@ Item {
                                          : Tema.colorTapete
     readonly property color colorBorde: estilo && estilo.borde ? estilo.borde : Tema.colorBorde
 
-    // Aro exterior oscuro: casi de grosor FIJO en píxeles. Tapa el borde de la
-    // máscara (que sale con dientes de sierra) y da el canto de la mesa; si
-    // creciera con la mesa (como antes, un % de la altura) se convertía en
-    // una banda enorme en pantalla grande.
-    readonly property real grosorBorde: Math.min(7, Math.max(2, height * 0.03))
-    // "grosorRiel" -- nombre heredado de cuando solo existía el anillo de
-    // tapete_casino; hoy es el margen de CUALQUIER borde equipado (conBorde).
-    readonly property real grosorRiel: conBorde ? Math.min(height * 0.11, 64) : 0
-    readonly property color maderaOscura: "#2A1508"
+    // Canto: de madera si hay borde equipado (más ancho: que comprarlo se note) o
+    // el básico, de cuero. "grosorRiel" lo usa Mesa.qml para saber dónde acaba el paño.
+    readonly property real grosorRiel: elipse ? 0
+        : conBorde ? Math.min(height * 0.11, 60 * Tema.escala) : Math.max(3, Math.min(height * 0.055, 24 * Tema.escala))
+    // Cuero a juego: el tono del paño muy oscurecido. Con un paño claro
+    // (porcelana, tema claro) sale un cuero tostado, no un negro que corte.
+    readonly property color colorCuero: {
+        var base = esMadera ? Qt.rgba(0.20, 0.10, 0.045, 1) : esFoto ? Tema.colorPanel : colorOscuro;
+        var l = base.hslLightness;
+        return Qt.hsla(base.hslHue, Math.min(base.hslSaturation, 0.55), Math.min(0.30, l * (l > 0.5 ? 0.42 : 0.50)), 1);
+    }
 
-    // Densidad: la madera (2600x1300) se muestra entre 0.12x y 0.75x -- en una
-    // mesa de pantalla completa va a 0.75x, sin ampliar, así que la veta no se
-    // ensancha; si aun así la mesa es mayor que la imagen, se amplía lo justo
-    // para cubrirla. Las celdas de los dibujos (px lógicos a densidad plena)
-    // solo se achican en mesas pequeñas (factor 0.35-1, hasta unos 490px de
-    // ancho: en la vista previa del móvil, con la mesa diminuta, un par de
-    // rombos y una veta gigante no se leían como tapete), nunca crecen.
+    // Densidad: la madera (2600x1300) se muestra entre 0.12x y 0.75x: una mesa
+    // mayor enseña MÁS veta, no la veta más grande. Las celdas de los dibujos
+    // solo se achican en mesas pequeñas, nunca crecen.
     readonly property real escalaMadera: Math.max(0.12, Math.min(0.75, width / 1500))
     readonly property real factorDensidad: Math.max(0.35, Math.min(1, width / 1400))
     readonly property var periodoBase: ({ rombos: 44, palos: 84, puntos: 18, lino: 18, rayas: 16 })
     readonly property real periodoPatron: patron === "" ? 1
                                           : Math.max(6, Math.round(periodoBase[patron] * factorDensidad))
 
-    // ── Madera (pastilla entera o aro del riel) ──────────────────────────
-    Item {
-        anchors.fill: parent
-        visible: tapete.usaMadera
-
-        // La imagen va dentro de un Item con layer: es lo que se recorta.
-        Item {
-            id: capaMadera
-            anchors.fill: parent
-            visible: false
-            clip: true
-            layer.enabled: true
-            Image {
-                id: imagenMadera
-                readonly property real cubrir: Math.max(capaMadera.width / 2600, capaMadera.height / 1300)
-                readonly property real factor: Math.max(tapete.escalaMadera, cubrir)
-                anchors.centerIn: parent
-                width: 2600 * factor
-                height: 1300 * factor
-                source: "qrc:/qt/qml/PokerQuick/assets/tapetes/madera.png"
-                mipmap: true
-            }
-        }
-        // La máscara queda 1px por dentro de la pastilla: su borde nunca
-        // asoma por fuera del aro oscuro de abajo.
-        Item {
-            id: mascaraMadera
-            anchors.fill: parent
-            visible: false
-            layer.enabled: true
-            layer.smooth: true
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: 1
-                radius: height / 2
-                color: "black"
-            }
-        }
-        MultiEffect {
-            anchors.fill: parent
-            source: capaMadera
-            maskEnabled: true
-            maskSource: mascaraMadera
-            // Variante de madera (roble / roble oscuro / nogal): la misma imagen,
-            // más oscura o teñida.
-            brightness: tapete.estiloMaderaActivo && tapete.estiloMaderaActivo.brillo ? tapete.estiloMaderaActivo.brillo : 0.0
-            saturation: tapete.estiloMaderaActivo && tapete.estiloMaderaActivo.saturacion ? tapete.estiloMaderaActivo.saturacion : 0.0
-            colorization: tapete.estiloMaderaActivo && tapete.estiloMaderaActivo.tinteFuerza ? tapete.estiloMaderaActivo.tinteFuerza : 0.0
-            colorizationColor: tapete.estiloMaderaActivo && tapete.estiloMaderaActivo.tinte ? tapete.estiloMaderaActivo.tinte : "white"
-        }
-        // Volumen: luz arriba, sombra abajo -- sin esto la veta se ve plana.
-        Rectangle {
-            anchors.fill: parent
-            radius: height / 2
-            color: "transparent"
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.10) }
-                GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.30) }
-            }
-        }
-        // Canto exterior oscuro + filo de luz justo dentro (bisel).
-        Rectangle {
-            anchors.fill: parent
-            radius: height / 2
-            color: "transparent"
-            border.color: tapete.maderaOscura
-            border.width: tapete.grosorBorde
-        }
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: tapete.grosorBorde
-            radius: height / 2
-            color: "transparent"
-            border.color: Qt.rgba(1, 0.82, 0.55, 0.30)
-            border.width: 1
-        }
-        // Filo de luz en el mismo canto: sobre un fondo tan oscuro como el
-        // del tema Taberna, el aro de madera oscura se fundía con él.
-        Rectangle {
-            anchors.fill: parent
-            radius: height / 2
-            color: "transparent"
-            border.color: Qt.rgba(1, 0.82, 0.55, 0.28)
-            border.width: 1
-        }
+    function ajusteDe(m) {
+        return m ? Qt.vector4d(m.brillo || 0, m.saturacion || 0, m.tinteFuerza || 0, 0) : Qt.vector4d(0, 0, 0, 0);
     }
+    function tinteDe(m) { return m && m.tinte ? m.tinte : "white"; }
 
-    // ── Paño (con o sin aro de madera) ───────────────────────────────────
-    Item {
-        id: pano
-        visible: !tapete.esMadera
+    Image {
+        id: imagenMadera
+        visible: false
+        // Se carga aunque no haga falta madera solo si la hay: con un paño normal
+        // el shader no llega a leerla y se le da la tesela en su lugar.
+        source: tapete.usaMadera ? "qrc:/qt/qml/PokerQuick/assets/tapetes/madera.png" : ""
+        mipmap: true
+    }
+    Image {
+        id: imagenTesela
+        visible: false
+        width: 128
+        height: 128
+        source: "qrc:/qt/qml/PokerQuick/assets/tapetes/tesela_" + (tapete.patron || "lino") + ".png"
+        mipmap: true
+    }
+    // Repetición por hardware; a potencia de dos para que valga en cualquier GPU.
+    ShaderEffectSource {
+        id: teselaRepetida
+        sourceItem: imagenTesela
+        wrapMode: ShaderEffectSource.Repeat
+        textureSize: Qt.size(128, 128)
+        mipmap: true
+        visible: false
+        width: 0
+        height: 0
+    }
+    Image {
+        id: imagenFoto
+        visible: false
+        source: tapete.mostrandoFoto ? ("data:image/jpeg;base64," + tapete.fotoBase64) : ""
+        asynchronous: true
+        mipmap: true
+        // Decodificar a un ancho de mesa, no a los 1536 px del original.
+        sourceSize.width: 1024
+    }
+    readonly property bool fotoLista: mostrandoFoto && imagenFoto.status === Image.Ready
+
+    ShaderEffect {
+        id: pintura
         anchors.fill: parent
-        anchors.margins: tapete.grosorRiel
+        // La mesa solo cambia al cambiar de tapete o de tamaño: se pinta una vez
+        // y el resto de fotogramas reutiliza la textura.
+        layer.enabled: !tapete.miniatura
+        layer.smooth: true
+        fragmentShader: "qrc:/qt/qml/PokerQuick/assets/shaders/mesa.frag.qsb"
 
-        Rectangle {
-            anchors.fill: parent
-            radius: height / 2
-            border.color: tapete.conBorde ? Qt.darker(tapete.colorOscuro, 1.5) : tapete.colorBorde
-            border.width: 3
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: tapete.colorClaro }
-                GradientStop { position: 1.0; color: tapete.colorOscuro }
-            }
-            // Dithering (Interleaved Gradient Noise) -- ver assets/shaders/dither.frag.
-            layer.enabled: true
-            layer.effect: ShaderEffect {
-                property variant source
-                property real amplitud: 30.0
-                fragmentShader: "qrc:/qt/qml/PokerQuick/assets/shaders/dither.frag.qsb"
-            }
-        }
-
-        // Foto propia (tapete_foto): la imagen recortada a la forma del paño,
-        // con una capa oscura encima para que las cartas y las fichas se lean
-        // con cualquier foto. Va sobre el paño y debajo del pespunte y del
-        // dibujo; el borde de tapete sigue por fuera (capas de tapete).
-        Item {
-            id: capaFoto
-            anchors.fill: parent
-            visible: tapete.mostrandoFoto
-            Item {
-                id: fuenteFoto
-                anchors.fill: parent
-                visible: false
-                clip: true
-                layer.enabled: true
-                Image {
-                    anchors.fill: parent
-                    source: tapete.mostrandoFoto ? ("data:image/jpeg;base64," + tapete.fotoBase64) : ""
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
-                    mipmap: true
-                    // Decodificar a un ancho de mesa, no a los 1536 px del original.
-                    sourceSize.width: 1024
-                }
-            }
-            Item {
-                id: mascaraFoto
-                anchors.fill: parent
-                visible: false
-                layer.enabled: true
-                layer.smooth: true
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    radius: height / 2
-                    color: "black"
-                }
-            }
-            MultiEffect {
-                anchors.fill: parent
-                source: fuenteFoto
-                maskEnabled: true
-                maskSource: mascaraFoto
-            }
-            // Atenuado: la foto no debe competir con las cartas. Grado a
-            // revisar con fotos reales (riesgo anotado en el plan).
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: 3
-                radius: height / 2
-                color: Qt.rgba(0, 0, 0, 0.32)
-            }
-        }
-
-        // Dibujo encima del paño: una tesela pequeña REPETIDA (no estirada),
-        // recortada a la pastilla.
-        Item {
-            anchors.fill: parent
-            visible: tapete.patron !== ""
-            Item {
-                id: capaPatron
-                anchors.fill: parent
-                visible: false
-                clip: true
-                layer.enabled: true
-                Image {
-                    anchors.fill: parent
-                    source: tapete.patron === "" ? ""
-                            : "qrc:/qt/qml/PokerQuick/assets/tapetes/tesela_" + tapete.patron + ".png"
-                    fillMode: Image.Tile
-                    sourceSize.width: tapete.periodoPatron
-                    sourceSize.height: tapete.periodoPatron
-                    smooth: true
-                }
-            }
-            Item {
-                id: mascaraPano
-                anchors.fill: parent
-                visible: false
-                layer.enabled: true
-                layer.smooth: true
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    radius: height / 2
-                    color: "black"
-                }
-            }
-            MultiEffect {
-                anchors.fill: parent
-                source: capaPatron
-                maskEnabled: true
-                maskSource: mascaraPano
-                colorization: tapete.estilo && tapete.estilo.patronColor ? 1.0 : 0.0
-                colorizationColor: tapete.estilo && tapete.estilo.patronColor ? tapete.estilo.patronColor : "white"
-                opacity: tapete.estilo && tapete.estilo.patronOpacidad ? tapete.estilo.patronOpacidad : 0
-            }
-        }
-
-        // Pespunte: línea fina inscrita, como la costura de un tapete de casino.
-        Rectangle {
-            visible: !tapete.miniatura && (tapete.estilo !== null && !!tapete.estilo.pespunte || tapete.conBorde)
-            anchors.fill: parent
-            anchors.margins: Math.min(parent.height * 0.055, 26)
-            radius: height / 2
-            color: "transparent"
-            border.color: tapete.colorPespunte
-            border.width: 1.5
-            opacity: 0.6
+        property real u: Tema.escala
+        property real elipse: tapete.elipse ? 1 : 0
+        property real riel: tapete.grosorRiel
+        property vector2d tam: Qt.vector2d(width, height)
+        property vector2d centro: Qt.vector2d(tapete.centro.x, tapete.centro.y)
+        property vector2d radios: Qt.vector2d(Math.max(1, tapete.radios.width), Math.max(1, tapete.radios.height))
+        property color claro: tapete.colorClaro
+        property color oscuro: tapete.colorOscuro
+        property vector4d pespunte: Qt.vector4d(tapete.colorPespunte.r, tapete.colorPespunte.g, tapete.colorPespunte.b,
+                                                tapete.esMadera ? 0.35 : 0.6)
+        property color oro: Tema.colorAccent
+        readonly property color tintaBase: tapete.estilo && tapete.estilo.patronColor ? tapete.estilo.patronColor : "white"
+        property vector4d tintaDibujo: Qt.vector4d(tintaBase.r, tintaBase.g, tintaBase.b,
+                                                   tapete.patron !== "" ? (tapete.estilo.patronOpacidad || 0) : 0)
+        property color cuero: tapete.colorCuero
+        property vector4d ajustePano: tapete.ajusteDe(tapete.esMadera ? tapete.estilo : null)
+        property color tintePano: tapete.tinteDe(tapete.esMadera ? tapete.estilo : null)
+        property vector4d ajusteRiel: tapete.ajusteDe(tapete.estiloBorde)
+        property color tinteRiel: tapete.tinteDe(tapete.estiloBorde)
+        property vector2d repeticion: Qt.vector2d(width / tapete.periodoPatron, height / tapete.periodoPatron)
+        readonly property real factorMadera: Math.max(tapete.escalaMadera, width / 2600, height / 1300)
+        property vector2d escalaMadera: Qt.vector2d(width / (2600 * factorMadera), height / (1300 * factorMadera))
+        readonly property real aspectoPano: tapete.elipse ? tapete.radios.width / Math.max(1, tapete.radios.height)
+            : (width - 2 * riel) / Math.max(1, height - 2 * riel)
+        readonly property real aspectoFoto: imagenFoto.implicitHeight > 0 ? imagenFoto.implicitWidth / imagenFoto.implicitHeight : 1
+        property vector2d escalaFoto: aspectoPano > aspectoFoto ? Qt.vector2d(1, aspectoFoto / aspectoPano)
+                                                                : Qt.vector2d(aspectoPano / aspectoFoto, 1)
+        property real conMadera: tapete.esMadera ? 1 : 0
+        property real conFoto: tapete.fotoLista ? 1 : 0
+        property real rielMadera: tapete.conBorde ? 1 : 0
+        property real detalle: tapete.miniatura ? 0 : 1
+        property variant madera: tapete.usaMadera ? imagenMadera : teselaRepetida
+        property variant tesela: teselaRepetida
+        property variant foto: tapete.fotoLista ? imagenFoto : teselaRepetida
+    }
+    Loader {
+        anchors.fill: parent
+        active: tapete.temaPano !== "" || tapete.temaCanto !== ""
+        sourceComponent: TapeteTemporada {
+            temaPano: tapete.temaPano
+            temaCanto: tapete.temaCanto
+            puesto: tapete.esCampeon ? tapete._temporadaPano.puesto : 0
+            animado: tapete.animado && !tapete.miniatura
+            miniatura: tapete.miniatura
+            elipse: tapete.elipse
+            centro: tapete.centro
+            radios: tapete.radios
+            grosorRiel: tapete.grosorRiel
+            centroEmblema: tapete.centroEmblema
+            altoEmblema: tapete.altoEmblema
         }
     }
 }

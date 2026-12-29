@@ -1,10 +1,9 @@
-// FormularioSala.qml -- "Crear sala" en escritorio (rediseño 2026-10-04). Cuatro
-// tarjetas tipo ficha de casino en dos columnas. Es dinámico: sin bots no
-// aparecen dificultad ni motor; con partida local no aparece la sala. Los
-// ajustes con explicación llevan un botón "i" que la despliega.
+// FormularioSala.qml -- "Crear mesa" y "Con bots" a pantalla completa, en pasos.
+// Arriba, la barra de siempre con volver, el paso y el único botón dorado (Continuar y,
+// al final, Crear o Empezar); debajo, el paso sobre la ficha de casino.
+// Sala → Partida → Bots al crear una mesa; Partida → Bots cuando juegas solo contra bots.
 //
-// No conecta por sí mismo: Main.qml escucha confirmar() y lee las propiedades
-// de aquí para llamar a crearSala() o a iniciarPartidaLocal().
+// No conecta por sí mismo: Main.qml escucha confirmar() y lee las propiedades.
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
@@ -13,9 +12,14 @@ Item {
     id: formulario
 
     property bool sesionOffline: false
+    /// Tú solo contra bots (carta "Con bots" de la portada): sin paso de sala, sin
+    /// visibilidad ni asientos para otras personas.
+    property bool conBots: false
+    readonly property bool soloBots: sesionOffline || conBots
     property string mensajeError: ""
     signal confirmar()
     signal cancelar()
+    signal abrirAjustes()
 
     // ── Valores (Main.qml los lee al confirmar) ────────────────────────────
     property string nombreSala: ""
@@ -36,12 +40,62 @@ Item {
     property bool temporizador: true
     property int numBots: 3
 
-    // Duraciones rápidas: manos y saldo. "A medida" deja los valores como están.
+    // ── Pasos ─────────────────────────────────────────────────────────────
+    property int paso: 0
+    readonly property int totalPasos: soloBots ? 2 : 3
+    readonly property string claveDePaso: soloBots
+        ? (paso === 0 ? "partida" : "bots")
+        : (paso === 0 ? "sala" : (paso === 1 ? "partida" : "bots"))
+    readonly property string tituloDePaso: claveDePaso === "sala" ? Idioma.t("form_sala_titulo")
+        : (claveDePaso === "partida" ? Idioma.t("form_partida_titulo") : Idioma.t("titulo_seccion_bots_formulario"))
+
+    // Vuelve a los valores de fábrica y al primer paso: se llama al abrir la
+    // pantalla, así una sala creada o cancelada no deja el formulario a medias.
+    function reiniciar() {
+        paso = 0;
+        personalizada = false;
+        nombreSala = "";
+        publica = true;
+        tamano = 6;
+        manos = 20;
+        ciega = 20;
+        saldo = 1000;
+        limite = 0;
+        minRaise = false;
+        monteFijo = 40;
+        recompra = false;
+        dificultad = 0;
+        rellenar = true;
+        abierta = false;
+        botsIA = false;
+        preguntarExtension = true;
+        temporizador = true;
+        numBots = 3;
+        selManos.fijar(20);
+        selSaldo.fijar(1000);
+        selCiega.fijar(20);
+        selMonte.fijar(40);
+        selBots.fijar(3);
+    }
+    onVisibleChanged: if (visible) reiniciar()
+
+    function avanzar() {
+        if (paso < totalPasos - 1) paso++;
+        else confirmar();
+    }
+    function retroceder() {
+        if (paso > 0) paso--;
+        else cancelar();
+    }
+
+    // ── Duraciones rápidas: manos y saldo. "A medida" deja los valores tal cual ──
     readonly property var presets: [
         { manos: 10, saldo: 500 },
         { manos: 20, saldo: 1000 },
         { manos: 40, saldo: 2000 }
     ]
+    readonly property var nombresPresets: [Idioma.t("form_preset_rapida"), Idioma.t("form_preset_mediana"),
+                                           Idioma.t("form_preset_larga"), Idioma.t("form_preset_propia")]
     property bool personalizada: false
     readonly property int presetActual: {
         if (personalizada) return 3;
@@ -50,464 +104,515 @@ Item {
         }
         return 3;
     }
-
     function aplicarPreset(indice) {
         if (indice >= presets.length) {
             personalizada = true;
             return;
         }
         personalizada = false;
-        setManos(presets[indice].manos);
-        setSaldo(presets[indice].saldo);
-    }
-    function setManos(v) {
-        manos = v;
-        campoManos.text = String(v);
-    }
-    function setSaldo(v) {
-        saldo = v;
-        campoSaldo.text = String(v);
-    }
-    function acotar(v, minimo, maximo, porDefecto) {
-        var n = parseInt(v);
-        if (isNaN(n)) n = porDefecto;
-        return Math.max(minimo, Math.min(maximo, n));
+        selManos.fijar(presets[indice].manos);
+        selSaldo.fijar(presets[indice].saldo);
     }
 
-    // Tres columnas que caben en la ventana sin scroll: Sala, Partida y, a la
-    // derecha, Bots con Más opciones debajo. Si la ventana es muy baja, el
-    // conjunto se reduce entero para que siga sin hacer falta desplazarse.
-    readonly property real anchoRejilla: Math.min(1040 * Tema.escala, formulario.width - 60 * Tema.escala)
-    readonly property real anchoMitad: (anchoRejilla - 16 * Tema.escala) / 2
-    readonly property real ajuste: Math.min(1, (formulario.height - 40 * Tema.escala) / Math.max(1, contenido.implicitHeight))
+    // Nombre: se escribe en el campo emergente, igual que el nombre de jugador.
+    CampoEmergente {
+        id: campoNombre
+        etiqueta: Idioma.t("form_nombre")
+        onAceptado: (texto) => formulario.nombreSala = texto
+    }
 
-    Column {
-        id: contenido
+    BarraSuperior {
+        id: barra
         anchors.top: parent.top
-        anchors.topMargin: 20 * Tema.escala
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: 12 * Tema.escala
+        textoCentro: formulario.tituloDePaso
+        onAtras: formulario.retroceder()
+        onAbrirAjustes: formulario.abrirAjustes()
+
+        Row {
+            id: indicador
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6 * Tema.escala
+            rightPadding: 8 * Tema.escala
+            Accessible.name: Idioma.tf("form_paso_de", [formulario.paso + 1, formulario.totalPasos])
+            Repeater {
+                model: formulario.totalPasos
+                delegate: Superficie {
+                    required property int index
+                    tipo: index <= formulario.paso ? "oro" : "hueco"
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    width: (index === formulario.paso ? 26 : 12) * Tema.escala
+                    height: 12 * Tema.escala
+                    radio: height / 2
+                    sombra: false
+                    Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                }
+            }
+        }
+        BotonContorno {
+            visible: formulario.claveDePaso === "bots"
+            implicitHeight: 42 * Tema.escala
+            sinSombra: true
+            text: Idioma.t("form_mas_opciones")
+            onClicked: popupMasOpciones.open()
+        }
+        BotonRelleno {
+            implicitHeight: 42 * Tema.escala
+            text: formulario.paso === formulario.totalPasos - 1
+                  ? (formulario.soloBots ? Idioma.t("boton_empezar_partida") : Idioma.t("boton_crear_sala"))
+                  : Idioma.t("form_continuar")
+            onClicked: formulario.avanzar()
+        }
+    }
+    AvisoError {
+        id: avisoError
+        anchors.top: barra.bottom
+        anchors.topMargin: 8 * Tema.escala
         anchors.horizontalCenter: parent.horizontalCenter
-        width: formulario.anchoRejilla
-        spacing: 16 * Tema.escala
-        scale: formulario.ajuste
-        transformOrigin: Item.Top
+        texto: formulario.mensajeError
+    }
 
-        // Mosaico 2x2: las tarjetas de cada fila comparten altura.
-        Row {
-            id: filaSuperior
-            width: parent.width
-            spacing: 16 * Tema.escala
-            readonly property real altoFila: Math.max(tarjetaSala.implicitHeight, tarjetaPartida.implicitHeight)
+    Item {
+        id: centro
+        anchors.top: avisoError.visible ? avisoError.bottom : barra.bottom
+        anchors.topMargin: 10 * Tema.escala
+        height: Math.min(parent.height - y - 12 * Tema.escala, 470 * Tema.escala)
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(parent.width - 24 * Tema.escala, 780 * Tema.escala)
+        Item {
+            id: contenidoPaso
+            anchors.fill: parent
+            // Al cambiar de paso el contenido entra con un pequeño desplazamiento.
+            property real entrada: 0
+            opacity: 1 - Math.abs(entrada)
+            transform: Translate { x: contenidoPaso.entrada * 40 * Tema.escala }
+            NumberAnimation { id: animPaso; target: contenidoPaso; property: "entrada"; to: 0; duration: 220; easing.type: Easing.OutCubic }
+            Connections {
+                target: formulario
+                function onPasoChanged() { contenidoPaso.entrada = 0.8; animPaso.restart(); }
+            }
+
+            // Ficha de casino detrás del contenido de cada paso.
             TarjetaCasino {
-                            id: tarjetaSala
-                            width: formulario.anchoMitad
-                height: parent.altoFila
+                anchors.fill: parent
+            }
 
-                                visible: !formulario.sesionOffline
-                                    titulo: Idioma.t("form_sala_titulo")
-    
-                                Column {
-                                    width: parent.width
-                                    spacing: 6 * Tema.escala
-                                    Text {
-                                        text: Idioma.t("form_nombre")
-                                        color: Tema.colorTextoTenue
-                                        font.pixelSize: 13 * Tema.escala
-                                    }
-                                    TextField {
-                                        id: campoNombreSala
-                                        width: parent.width
-                                        placeholderText: Idioma.t("placeholder_nombre_sala")
-                                        color: Tema.colorTexto
-                                        font.pixelSize: 14 * Tema.escala
-                                        maximumLength: 32
-                                        onTextChanged: formulario.nombreSala = text
-                                        background: MarcoHueco {
-                                            radius: 6 * Tema.escala
-                                            activo: campoNombreSala.activeFocus
-                                        }
-                                    }
-                                }
-                                Column {
-                                    width: parent.width
-                                    spacing: 6 * Tema.escala
-                                    EtiquetaInfo {
-                                        width: parent.width
-                                        etiqueta: Idioma.t("form_visibilidad")
-                                        detalle: Idioma.t("form_info_visibilidad")
-                                    }
-                                    SelectorSegmentado {
-                                        width: parent.width
-                                        opciones: [Idioma.t("etiqueta_sala_publica"), Idioma.t("form_privada")]
-                                        seleccionado: formulario.publica ? 0 : 1
-                                        onElegido: (indice) => formulario.publica = indice === 0
-                                    }
-                                }
-                                Column {
-                                    width: parent.width
-                                    spacing: 6 * Tema.escala
-                                    Text {
-                                        text: Idioma.t("form_jugadores")
-                                        color: Tema.colorTextoTenue
-                                        font.pixelSize: 13 * Tema.escala
-                                    }
-                                    SelectorSegmentado {
-                                        width: parent.width
-                                        opciones: ["2", "3", "4", "5", "6", "7", "8", "9"]
-                                        seleccionado: formulario.tamano - 2
-                                        onElegido: (indice) => formulario.tamano = indice + 2
-                                    }
-                                }
-                            }
-            TarjetaCasino {
-                            id: tarjetaPartida
-                            width: formulario.anchoMitad
-                height: parent.altoFila
+            // Espacio interior: el contenido de cada paso no toca los bordes de la ficha.
+            Item {
+                id: interior
+                anchors.fill: parent
+                anchors.leftMargin: 22 * Tema.escala
+                anchors.rightMargin: 22 * Tema.escala
+                anchors.topMargin: 10 * Tema.escala
+                anchors.bottomMargin: 10 * Tema.escala
 
-                                    titulo: Idioma.t("form_partida_titulo")
-    
-                                Column {
-                                    width: parent.width
-                                    spacing: 6 * Tema.escala
-                                    Text {
-                                        text: Idioma.t("form_duracion")
-                                        color: Tema.colorTextoTenue
-                                        font.pixelSize: 13 * Tema.escala
-                                    }
-                                    SelectorSegmentado {
-                                        width: parent.width
-                                        opciones: [Idioma.t("form_preset_rapida"), Idioma.t("form_preset_mediana"),
-                                                   Idioma.t("form_preset_larga"), Idioma.t("form_preset_propia")]
-                                        seleccionado: formulario.presetActual
-                                        onElegido: (indice) => formulario.aplicarPreset(indice)
-                                    }
-                                }
-                                Row {
-                                    width: parent.width
-                                    spacing: 10 * Tema.escala
-                                    Column {
-                                        width: (parent.width - 2 * parent.spacing) / 3
-                                        spacing: 6 * Tema.escala
-                                        Text {
-                                            text: Idioma.t("form_manos")
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 13 * Tema.escala
-                                        }
-                                        TextField {
-                                            id: campoManos
-                                            width: parent.width
-                                            text: "20"
-                                            color: Tema.colorTexto
-                                            font.pixelSize: 14 * Tema.escala
-                                            horizontalAlignment: Text.AlignHCenter
-                                            validator: IntValidator { bottom: 1; top: 200 }
-                                            onEditingFinished: formulario.setManos(formulario.acotar(text, 1, 200, 20))
-                                            background: MarcoHueco {
-                                                radius: 6 * Tema.escala
-                                                activo: campoManos.activeFocus
-                                            }
-                                        }
-                                    }
-                                    Column {
-                                        width: (parent.width - 2 * parent.spacing) / 3
-                                        spacing: 6 * Tema.escala
-                                        Text {
-                                            text: Idioma.t("etiqueta_saldo_inicial")
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 13 * Tema.escala
-                                        }
-                                        TextField {
-                                            id: campoSaldo
-                                            width: parent.width
-                                            text: "1000"
-                                            color: Tema.colorTexto
-                                            font.pixelSize: 14 * Tema.escala
-                                            horizontalAlignment: Text.AlignHCenter
-                                            validator: IntValidator { bottom: 100; top: 100000 }
-                                            onEditingFinished: formulario.setSaldo(formulario.acotar(text, 100, 100000, 1000))
-                                            background: MarcoHueco {
-                                                radius: 6 * Tema.escala
-                                                activo: campoSaldo.activeFocus
-                                            }
-                                        }
-                                    }
-                                    Column {
-                                        width: (parent.width - 2 * parent.spacing) / 3
-                                        spacing: 6 * Tema.escala
-                                        Text {
-                                            text: Idioma.t("etiqueta_ciega_grande")
-                                            color: Tema.colorTextoTenue
-                                            font.pixelSize: 13 * Tema.escala
-                                        }
-                                        TextField {
-                                            id: campoCiega
-                                            width: parent.width
-                                            text: "20"
-                                            color: Tema.colorTexto
-                                            font.pixelSize: 14 * Tema.escala
-                                            horizontalAlignment: Text.AlignHCenter
-                                            validator: IntValidator { bottom: 2; top: 1000 }
-                                            onEditingFinished: formulario.ciega = formulario.acotar(text, 2, 1000, 20)
-                                            background: MarcoHueco {
-                                                radius: 6 * Tema.escala
-                                                activo: campoCiega.activeFocus
-                                            }
-                                        }
-                                    }
-                                }
-                                Column {
-                                    width: parent.width
-                                    spacing: 6 * Tema.escala
-                                    EtiquetaInfo {
-                                        width: parent.width
-                                        etiqueta: Idioma.t("ajustes_tipo_limite")
-                                        detalle: Idioma.t("form_info_limite")
-                                    }
-                                    SelectorSegmentado {
-                                        width: parent.width
-                                        opciones: [Idioma.t("limite_sin_limite"), Idioma.t("limite_limite_bote"), Idioma.t("limite_limite_fijo")]
-                                        seleccionado: formulario.limite
-                                        onElegido: (indice) => formulario.limite = indice
-                                    }
-                                }
-                                Row {
-                                    visible: formulario.limite === 2
-                                    width: parent.width
-                                    spacing: 10 * Tema.escala
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: Idioma.t("etiqueta_monte_fijo")
-                                        color: Tema.colorTextoTenue
-                                        font.pixelSize: 13 * Tema.escala
-                                    }
-                                    TextField {
-                                        id: campoMonte
-                                        width: 100 * Tema.escala
-                                        text: "40"
-                                        color: Tema.colorTexto
-                                        font.pixelSize: 14 * Tema.escala
-                                        horizontalAlignment: Text.AlignHCenter
-                                        validator: IntValidator { bottom: 1; top: 10000 }
-                                        onEditingFinished: formulario.monteFijo = formulario.acotar(text, 1, 10000, 40)
-                                        background: MarcoHueco {
-                                            radius: 6 * Tema.escala
-                                            activo: campoMonte.activeFocus
-                                        }
-                                    }
-                                }
-                                Row {
-                                    visible: !formulario.sesionOffline
-                                    width: parent.width
-                                    Column {
-                                        width: parent.width - interruptorAbierta.width
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        EtiquetaInfo {
-                                            width: parent.width
-                                            etiqueta: Idioma.t("etiqueta_abierta_tras_iniciar")
-                                            detalle: Idioma.t("texto_ayuda_abierta_tras_iniciar")
-                                        }
-                                    }
-                                    Interruptor {
-                                        id: interruptorAbierta
-                                        activo: formulario.abierta
-                                        onAlternado: formulario.abierta = !formulario.abierta
-                                    }
-                                }
+            // ── Paso SALA (solo en red) ───────────────────────────────────
+            Column {
+                visible: formulario.claveDePaso === "sala"
+                width: parent.width
+                spacing: 12 * Tema.escala
+                anchors.verticalCenter: parent.verticalCenter
+
+                Column {
+                    width: parent.width
+                    spacing: 4 * Tema.escala
+                    Text {
+                        text: Idioma.t("form_nombre")
+                        color: Tema.colorTextoTenue
+                        font.pixelSize: 15 * Tema.escala
+                    }
+                    Item {
+                        width: parent.width
+                        height: 40 * Tema.escala
+                        MarcoHueco {
+                            anchors.fill: parent
+                            radius: 8 * Tema.escala
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.leftMargin: 12 * Tema.escala
+                            anchors.right: parent.right
+                            anchors.rightMargin: 12 * Tema.escala
+                            elide: Text.ElideRight
+                            text: formulario.nombreSala !== "" ? formulario.nombreSala : Idioma.t("placeholder_nombre_sala")
+                            color: formulario.nombreSala !== "" ? Tema.colorTexto : Tema.colorTextoMuyTenue
+                            font.pixelSize: 15 * Tema.escala
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: campoNombre.abrir(formulario.nombreSala)
+                        }
+                    }
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: 4 * Tema.escala
+                    EtiquetaInfo {
+                        width: parent.width
+                        etiqueta: Idioma.t("form_visibilidad")
+                        detalle: Idioma.t("form_info_visibilidad")
+                    }
+                    SelectorSegmentado {
+                        width: parent.width
+                        opciones: [Idioma.t("etiqueta_sala_publica"), Idioma.t("form_privada")]
+                        seleccionado: formulario.publica ? 0 : 1
+                        onElegido: (indice) => formulario.publica = indice === 0
+                    }
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: 4 * Tema.escala
+                    EtiquetaInfo {
+                        width: parent.width
+                        etiqueta: Idioma.t("form_jugadores")
+                        detalle: Idioma.t("form_info_asientos")
+                    }
+                    SelectorSegmentado {
+                        width: parent.width
+                        opciones: ["2", "3", "4", "5", "6", "7", "8", "9"]
+                        seleccionado: formulario.tamano - 2
+                        onElegido: (indice) => formulario.tamano = indice + 2
+                    }
+                }
+            }
+
+            // ── Paso PARTIDA: misma disposición que el artefacto ─────────────
+            Column {
+                visible: formulario.claveDePaso === "partida"
+                width: parent.width
+                spacing: 12 * Tema.escala
+                anchors.verticalCenter: parent.verticalCenter
+
+                Column {
+                    width: parent.width
+                    spacing: 4 * Tema.escala
+                    Text {
+                        text: Idioma.t("form_duracion")
+                        color: Tema.colorTextoTenue
+                        font.pixelSize: 15 * Tema.escala
+                    }
+                    SelectorSegmentado {
+                        width: parent.width
+                        opciones: formulario.nombresPresets
+                        seleccionado: formulario.presetActual
+                        onElegido: (indice) => formulario.aplicarPreset(indice)
+                    }
+                }
+
                 Row {
-                                    width: parent.width
-                                    Column {
-                                        width: parent.width - interruptorMinRaise.width
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        EtiquetaInfo {
-                                            width: parent.width
-                                            etiqueta: Idioma.t("etiqueta_min_raise_obligatorio")
-                                            detalle: Idioma.t("form_info_min_raise")
-                                        }
-                                    }
-                                    Interruptor {
-                                        id: interruptorMinRaise
-                                        activo: formulario.minRaise
-                                        onAlternado: formulario.minRaise = !formulario.minRaise
-                                    }
-                                }
-                                Row {
-                                    width: parent.width
-                                    Column {
-                                        width: parent.width - interruptorRecompra.width
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        EtiquetaInfo {
-                                            width: parent.width
-                                            etiqueta: Idioma.t("etiqueta_permitir_recompra")
-                                            detalle: Idioma.t("form_info_recompra")
-                                        }
-                                    }
-                                    Interruptor {
-                                        id: interruptorRecompra
-                                        activo: formulario.recompra
-                                        onAlternado: formulario.recompra = !formulario.recompra
-                                    }
-                                }
-                            }
-        }
-        Row {
-            id: filaInferior
-            width: parent.width
-            spacing: 16 * Tema.escala
-            readonly property real altoFila: Math.max(tarjetaBots.implicitHeight, tarjetaMas.implicitHeight)
-            TarjetaCasino {
-                            id: tarjetaBots
-                            width: formulario.anchoMitad
-                height: parent.altoFila
+                    width: parent.width
+                    spacing: 8 * Tema.escala
+                    Column {
+                        width: (parent.width - 2 * parent.spacing) / 3
+                        spacing: 4 * Tema.escala
+                        Text {
+                            text: Idioma.t("form_manos")
+                            color: Tema.colorTextoTenue
+                            font.pixelSize: 14 * Tema.escala
+                        }
+                        SelectorNumerico {
+                            id: selManos
+                            compacto: true
+                            valor: formulario.manos
+                            minimo: 1
+                            maximo: 200
+                            onCambiado: (v) => formulario.manos = v
+                        }
+                    }
+                    Column {
+                        width: (parent.width - 2 * parent.spacing) / 3
+                        spacing: 4 * Tema.escala
+                        Text {
+                            text: Idioma.t("etiqueta_saldo_inicial")
+                            color: Tema.colorTextoTenue
+                            font.pixelSize: 14 * Tema.escala
+                        }
+                        SelectorNumerico {
+                            id: selSaldo
+                            compacto: true
+                            valor: formulario.saldo
+                            minimo: 100
+                            maximo: 100000
+                            paso: 100
+                            onCambiado: (v) => formulario.saldo = v
+                        }
+                    }
+                    Column {
+                        width: (parent.width - 2 * parent.spacing) / 3
+                        spacing: 4 * Tema.escala
+                        Text {
+                            text: Idioma.t("etiqueta_ciega_grande")
+                            color: Tema.colorTextoTenue
+                            font.pixelSize: 14 * Tema.escala
+                        }
+                        SelectorNumerico {
+                            id: selCiega
+                            compacto: true
+                            valor: formulario.ciega
+                            minimo: 2
+                            maximo: 1000
+                            paso: 2
+                            onCambiado: (v) => formulario.ciega = v
+                        }
+                    }
+                }
 
-                                    titulo: Idioma.t("titulo_seccion_bots_formulario")
-    
-                                Row {
-                                    visible: !formulario.sesionOffline
-                                    width: parent.width
-                                    Column {
-                                        width: parent.width - interruptorRellenar.width
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        EtiquetaInfo {
-                                            width: parent.width
-                                            etiqueta: Idioma.t("etiqueta_rellenar_bots")
-                                            detalle: Idioma.t("texto_ayuda_rellenar_bots")
-                                        }
-                                    }
-                                    Interruptor {
-                                        id: interruptorRellenar
-                                        activo: formulario.rellenar
-                                        onAlternado: formulario.rellenar = !formulario.rellenar
-                                    }
-                                }
-                                Row {
-                                    visible: formulario.sesionOffline
-                                    width: parent.width
-                                    spacing: 10 * Tema.escala
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: Idioma.t("etiqueta_numero_bots")
-                                        color: Tema.colorTextoTenue
-                                        font.pixelSize: 13 * Tema.escala
-                                    }
-                                    TextField {
-                                        id: campoBots
-                                        width: 80 * Tema.escala
-                                        text: "3"
-                                        color: Tema.colorTexto
-                                        font.pixelSize: 14 * Tema.escala
-                                        horizontalAlignment: Text.AlignHCenter
-                                        validator: IntValidator { bottom: 1; top: 8 }
-                                        onEditingFinished: formulario.numBots = formulario.acotar(text, 1, 8, 3)
-                                        background: MarcoHueco {
-                                            radius: 6 * Tema.escala
-                                            activo: campoBots.activeFocus
-                                        }
-                                    }
-                                }
-    
-                                // Dificultad y motor: solo si hay bots que los usen.
-                                Column {
-                                    visible: formulario.sesionOffline || formulario.rellenar
-                                    width: parent.width
-                                    spacing: 6 * Tema.escala
-                                    Text {
-                                        text: Idioma.t("etiqueta_dificultad_bots")
-                                        color: Tema.colorTextoTenue
-                                        font.pixelSize: 13 * Tema.escala
-                                    }
-                                    SelectorSegmentado {
-                                        width: parent.width
-                                        opciones: [Idioma.t("dificultad_facil"), Idioma.t("dificultad_normal"), Idioma.t("dificultad_experto")]
-                                        seleccionado: formulario.dificultad
-                                        onElegido: (indice) => formulario.dificultad = indice
-                                    }
-                                }
-                                Column {
-                                    visible: !formulario.sesionOffline && formulario.rellenar
-                                    width: parent.width
-                                    spacing: 6 * Tema.escala
-                                    EtiquetaInfo {
-                                        width: parent.width
-                                        etiqueta: Idioma.t("form_motor")
-                                        detalle: Idioma.t("texto_ayuda_bots_ia")
-                                    }
-                                    SelectorSegmentado {
-                                        width: parent.width
-                                        opciones: [Idioma.t("form_motor_local"), Idioma.t("form_motor_ia")]
-                                        seleccionado: formulario.botsIA ? 1 : 0
-                                        onElegido: (indice) => formulario.botsIA = indice === 1
-                                    }
-                                    Text {
-                                        text: Idioma.t("form_mezcla_proximamente")
-                                        color: Tema.colorTextoMuyTenue
-                                        font.pixelSize: 12 * Tema.escala
-                                    }
-                                }
+                Column {
+                    width: parent.width
+                    spacing: 4 * Tema.escala
+                    // Etiqueta del límite y, con "Límite fijo", el monte en la misma línea
+                    // (2026-10-04): no se añade una fila y el paso no desborda.
+                    Row {
+                        width: parent.width
+                        spacing: 10 * Tema.escala
+                        EtiquetaInfo {
+                            width: parent.width - (formulario.limite === 2 ? monteRow.width + parent.spacing : 0)
+                            etiqueta: Idioma.t("ajustes_tipo_limite")
+                            detalle: Idioma.t("form_info_limite")
+                        }
+                        Row {
+                            id: monteRow
+                            visible: formulario.limite === 2
+                            spacing: 8 * Tema.escala
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Idioma.t("etiqueta_monte_fijo")
+                                color: Tema.colorTextoTenue
+                                font.pixelSize: 14 * Tema.escala
                             }
-            TarjetaCasino {
-                            id: tarjetaMas
-                            width: formulario.anchoMitad
-                height: parent.altoFila
-
-                                    titulo: Idioma.t("form_mas_opciones")
-    
-                                Row {
-                                    width: parent.width
-                                    Column {
-                                        width: parent.width - interruptorExtension.width
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        EtiquetaInfo {
-                                            width: parent.width
-                                            etiqueta: Idioma.t("etiqueta_preguntar_extension")
-                                        }
-                                    }
-                                    Interruptor {
-                                        id: interruptorExtension
-                                        activo: formulario.preguntarExtension
-                                        onAlternado: formulario.preguntarExtension = !formulario.preguntarExtension
-                                    }
-                                }
-                                Row {
-                                    visible: !formulario.sesionOffline
-                                    width: parent.width
-                                    Column {
-                                        width: parent.width - interruptorTemporizador.width
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        EtiquetaInfo {
-                                            width: parent.width
-                                            etiqueta: Idioma.t("form_temporizador")
-                                    detalle: Idioma.t("etiqueta_temporizador_voto")
-                                        }
-                                    }
-                                    Interruptor {
-                                        id: interruptorTemporizador
-                                        activo: formulario.temporizador
-                                        onAlternado: formulario.temporizador = !formulario.temporizador
-                                    }
-                                }
-                
+                            SelectorNumerico {
+                                id: selMonte
+                                compacto: true
+                                valor: formulario.monteFijo
+                                minimo: 1
+                                maximo: 10000
+                                onCambiado: (v) => formulario.monteFijo = v
                             }
-        }
+                        }
+                    }
+                    SelectorSegmentado {
+                        width: parent.width
+                        opciones: [Idioma.t("limite_sin_limite"), Idioma.t("limite_limite_bote"), Idioma.t("limite_limite_fijo")]
+                        seleccionado: formulario.limite
+                        onElegido: (indice) => formulario.limite = indice
+                    }
+                }
+                Row {
+                    visible: !formulario.soloBots
+                    width: parent.width
+                    Column {
+                        width: parent.width - interruptorAbierta.width - 24 * Tema.escala
+                        anchors.verticalCenter: parent.verticalCenter
+                        EtiquetaInfo {
+                            width: parent.width
+                            etiqueta: Idioma.t("etiqueta_abierta_tras_iniciar")
+                            detalle: Idioma.t("texto_ayuda_abierta_tras_iniciar")
+                        }
+                    }
+                    Interruptor {
+                        id: interruptorAbierta
+                        activo: formulario.abierta
+                        onAlternado: formulario.abierta = !formulario.abierta
+                    }
+                }
+            }
 
-        // Acciones: a la derecha, como en el diseño.
-        Row {
-            id: acciones
-            anchors.right: parent.right
+            // ── Paso BOTS (desplazable si "Más opciones" está abierto) ───────
+            Flickable {
+                id: flickBots
+                visible: formulario.claveDePaso === "bots"
+                anchors.fill: parent
+                contentHeight: columnaBots.implicitHeight
+                clip: true
+
+                Column {
+                    id: columnaBots
+                    width: flickBots.width
+                    y: Math.max(0, (flickBots.height - implicitHeight) / 2)
+                    spacing: 14 * Tema.escala
+
+                    Row {
+                        visible: !formulario.soloBots
+                        width: parent.width
+                        Column {
+                            width: parent.width - interruptorRellenar.width - 24 * Tema.escala
+                            anchors.verticalCenter: parent.verticalCenter
+                            EtiquetaInfo {
+                                width: parent.width
+                                etiqueta: Idioma.t("etiqueta_rellenar_bots")
+                                detalle: Idioma.t("texto_ayuda_rellenar_bots")
+                            }
+                        }
+                        Interruptor {
+                            id: interruptorRellenar
+                            activo: formulario.rellenar
+                            onAlternado: formulario.rellenar = !formulario.rellenar
+                        }
+                    }
+
+                    Row {
+                        visible: formulario.soloBots
+                        width: parent.width
+                        spacing: 10 * Tema.escala
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Idioma.t("etiqueta_numero_bots")
+                            color: Tema.colorTextoTenue
+                            font.pixelSize: 15 * Tema.escala
+                        }
+                        SelectorNumerico {
+                            id: selBots
+                            compacto: true
+                            valor: formulario.numBots
+                            minimo: 1
+                            maximo: 8
+                            onCambiado: (v) => formulario.numBots = v
+                        }
+                    }
+
+                    Column {
+                        visible: formulario.soloBots || formulario.rellenar
+                        width: parent.width
+                        spacing: 2 * Tema.escala
+                        Text {
+                            text: Idioma.t("etiqueta_dificultad_bots")
+                            color: Tema.colorTextoTenue
+                            font.pixelSize: 15 * Tema.escala
+                        }
+                        SelectorSegmentado {
+                            width: parent.width
+                            opciones: [Idioma.t("dificultad_facil"), Idioma.t("dificultad_normal"), Idioma.t("dificultad_experto")]
+                            seleccionado: formulario.dificultad
+                            onElegido: (indice) => formulario.dificultad = indice
+                        }
+                    }
+
+                    Column {
+                        visible: !formulario.sesionOffline && (formulario.conBots || formulario.rellenar)
+                        width: parent.width
+                        spacing: 2 * Tema.escala
+                        EtiquetaInfo {
+                            width: parent.width
+                            etiqueta: Idioma.t("form_motor")
+                            detalle: Idioma.t("texto_ayuda_bots_ia")
+                        }
+                        SelectorSegmentado {
+                            width: parent.width
+                            opciones: [Idioma.t("form_motor_local"), Idioma.t("form_motor_ia")]
+                            seleccionado: formulario.botsIA ? 1 : 0
+                            onElegido: (indice) => formulario.botsIA = indice === 1
+                        }
+                        Text {
+                            text: Idioma.t("form_mezcla_proximamente")
+                            color: Tema.colorTextoMuyTenue
+                            font.pixelSize: 13 * Tema.escala
+                        }
+                    }
+}
+            }
+                  }
+  }
+    }
+
+    // Opciones secundarias del paso Bots, en un popup (2026-10-04): el paso
+    // no se amplía ni necesita scroll.
+    PopupRoyal {
+        id: popupMasOpciones
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        width: Math.min(340 * Tema.escala, (parent ? parent.width : 340) - 40 * Tema.escala)
+        padding: 16 * Tema.escala
+        contentItem: Column {
+            width: popupMasOpciones.availableWidth
             spacing: 12 * Tema.escala
             Text {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: formulario.mensajeError !== ""
-                text: formulario.mensajeError
-                color: Tema.colorPeligro
-                font.pixelSize: 12 * Tema.escala
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: Idioma.t("form_mas_opciones")
+                color: Tema.colorTexto
+                font.family: Tema.fuenteElegante
+                font.bold: true
+                font.pixelSize: 17 * Tema.escala
             }
-            BotonContorno {
-                text: Idioma.t("boton_cancelar")
-                colorBorde: Tema.colorPeligro
-                onClicked: formulario.cancelar()
-            }
+                        Row {
+                            width: parent.width
+                            Column {
+                                width: parent.width - interruptorMinRaise.width - 24 * Tema.escala
+                                anchors.verticalCenter: parent.verticalCenter
+                                EtiquetaInfo {
+                                    width: parent.width
+                                    etiqueta: Idioma.t("etiqueta_min_raise_obligatorio")
+                                    detalle: Idioma.t("form_info_min_raise")
+                                }
+                            }
+                            Interruptor {
+                                id: interruptorMinRaise
+                                activo: formulario.minRaise
+                                onAlternado: formulario.minRaise = !formulario.minRaise
+                            }
+                        }
+                        Row {
+                            width: parent.width
+                            Column {
+                                width: parent.width - interruptorRecompra.width - 24 * Tema.escala
+                                anchors.verticalCenter: parent.verticalCenter
+                                EtiquetaInfo {
+                                    width: parent.width
+                                    etiqueta: Idioma.t("etiqueta_permitir_recompra")
+                                    detalle: Idioma.t("form_info_recompra")
+                                }
+                            }
+                            Interruptor {
+                                id: interruptorRecompra
+                                activo: formulario.recompra
+                                onAlternado: formulario.recompra = !formulario.recompra
+                            }
+                        }
+                        Row {
+                            width: parent.width
+                            Column {
+                                width: parent.width - interruptorExtension.width - 24 * Tema.escala
+                                anchors.verticalCenter: parent.verticalCenter
+                                EtiquetaInfo {
+                                    width: parent.width
+                                    etiqueta: Idioma.t("etiqueta_preguntar_extension")
+                                }
+                            }
+                            Interruptor {
+                                id: interruptorExtension
+                                activo: formulario.preguntarExtension
+                                onAlternado: formulario.preguntarExtension = !formulario.preguntarExtension
+                            }
+                        }
+                        Row {
+                            visible: !formulario.soloBots
+                            width: parent.width
+                            Column {
+                                width: parent.width - interruptorTemporizador.width - 24 * Tema.escala
+                                anchors.verticalCenter: parent.verticalCenter
+                                EtiquetaInfo {
+                                    width: parent.width
+                                    etiqueta: Idioma.t("form_temporizador")
+                                    detalle: Idioma.t("etiqueta_temporizador_voto")
+                                }
+                            }
+                            Interruptor {
+                                id: interruptorTemporizador
+                                activo: formulario.temporizador
+                                onAlternado: formulario.temporizador = !formulario.temporizador
+                            }
+                        }
             BotonRelleno {
-                text: formulario.sesionOffline ? Idioma.t("boton_empezar_partida") : Idioma.t("boton_crear_sala")
-                onClicked: formulario.confirmar()
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: Idioma.t("boton_aceptar")
+                onClicked: popupMasOpciones.close()
             }
         }
     }

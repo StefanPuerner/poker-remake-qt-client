@@ -32,6 +32,42 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
+# Qt for WebAssembly multihilo (kit wasm_multithread, ver docs/plan-cliente-web.md):
+# TODO objeto, incluidas las bibliotecas estáticas de este proyecto, tiene que
+# compilarse con -pthread (átomos y bulk-memory), o wasm-ld rechaza el enlace
+# con "--shared-memory is disallowed ... not compiled with 'atomics'". Qt solo
+# pone la flag en sus propios targets. Solo afecta a la build de Emscripten.
+# Solo con POKER_WEB_HILOS=ON (kit wasm_multithread). Con el kit de un solo hilo
+# (wasm_singlethread) no se usa -pthread y no hace falta COOP/COEP.
+if(NOT DEFINED POKER_WEB_HILOS)
+    set(POKER_WEB_HILOS OFF)
+endif()
+if(EMSCRIPTEN AND POKER_WEB_HILOS)
+    add_compile_options(-pthread)
+    add_link_options(-pthread)
+endif()
+
+# Audio en la web: el kit de un solo hilo no trae QtMultimedia, y el multihilo
+# SÍ lo trae, pero que los QML resuelvan "import QtMultimedia" al módulo REAL
+# CONGELA el hilo de la página -- medido el 2026-10-06
+# con los dos builds a la vez: el que lleva Multimedia no dio ni un latido de
+# JavaScript en 75 s, y el mismo build sin Multimedia arranca, pinta y juega.
+# (Es también la causa real del "congelamiento" que el 2026-10-04 se achacó al
+# Chromium sin pantalla.) Así que la web va MUDA en los dos kits: los QML que
+# hacen "import QtMultimedia" los atiende un sustituto sin audio (ver
+# cmake/ClientesQt.cmake). POKER_WEB_AUDIO=ON vuelve a enlazar el módulo real,
+# solo para seguir investigando el congelamiento -- no para producción.
+# Una sola variable aquí para que los tres sitios que dependen de esto no se
+# desincronicen.
+if(NOT DEFINED POKER_WEB_AUDIO)
+    set(POKER_WEB_AUDIO OFF)
+endif()
+if(EMSCRIPTEN AND NOT POKER_WEB_AUDIO)
+    set(POKER_WEB_AUDIO_SUSTITUTO ON)
+else()
+    set(POKER_WEB_AUDIO_SUSTITUTO OFF)
+endif()
+
 include_directories(include)
 
 # ── Flags de aviso, por compilador ──────────────────────────────────────────

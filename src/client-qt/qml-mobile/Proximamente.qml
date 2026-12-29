@@ -54,7 +54,7 @@ Item {
             wrapMode: Text.WordWrap
             text: raiz.descripcion
             color: Tema.colorTextoTenue
-            font.pixelSize: 12 * Tema.escala
+            font.pixelSize: 14 * Tema.escala
         }
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -69,7 +69,7 @@ Item {
                 anchors.centerIn: parent
                 text: "PRÓXIMAMENTE"
                 color: Tema.colorAccent
-                font.pixelSize: 9 * Tema.escala
+                font.pixelSize: 11 * Tema.escala
                 font.letterSpacing: 0.5
             }
         }

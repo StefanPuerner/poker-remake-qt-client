@@ -16,13 +16,13 @@
 namespace net {
 
 constexpr uint16_t    SERVER_PORT = 7777;
-// Dominio DuckDNS de la máquina remota (IP pública dinámica, actualizada
-// sola vía crontab) -- puerto reenviado por el router, no depende de
-// Tailscale para que un cliente cualquiera llegue al servidor. Si lo
-// cambias para una prueba local (127.0.0.1, la IP de la red de casa),
-// devuélvelo antes de commitear: este valor viaja tal cual al repo público
-// y a sus releases (scripts/sincronizar_repo_publico.sh).
-constexpr const char* SERVER_HOST = "labandadehalcones.duckdns.org";
+// Dominio de la máquina remota: un alias del DuckDNS que sigue a su IP
+// pública (dinámica, actualizada sola vía crontab) -- puerto reenviado por
+// el router, no depende de Tailscale para que un cliente cualquiera llegue
+// al servidor. Si lo cambias para una prueba local (127.0.0.1, la IP de la
+// red de casa), devuélvelo antes de commitear: este valor viaja tal cual al
+// repo público y a sus releases (scripts/sincronizar_repo_publico.sh).
+constexpr const char* SERVER_HOST = "poker.localbit.dev";
 
 // ── TLS ──────────────────────────────────────────────────────────────────
 //  Ver include/net/Tls.hpp para la implementación. El servidor exige TLS

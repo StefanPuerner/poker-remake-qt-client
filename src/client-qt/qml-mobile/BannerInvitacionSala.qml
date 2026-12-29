@@ -4,7 +4,9 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-Rectangle {
+Superficie {
+    tipo: "panel"
+    colorHilo: Tema.colorAccent
     id: banner
     property int fromAccountId: -1
     property string fromUsername: ""
@@ -28,12 +30,12 @@ Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.topMargin: 12 * Tema.escala
     z: 200
-    width: Math.min(360 * Tema.escala, (parent ? parent.width : 360) - 32 * Tema.escala)
-    height: columnaBanner.height + 20 * Tema.escala
-    radius: 8 * Tema.escala
-    color: Tema.colorPanel
-    border.width: 1
-    border.color: Tema.colorAccent
+    transform: Translate { id: bajada }
+    onVisibleChanged: if (visible) entrada.restart()
+    NumberAnimation { id: entrada; target: bajada; property: "y"; from: -banner.height - 20 * Tema.escala; to: 0; duration: 280; easing.type: Easing.OutCubic }
+    width: Math.min(460 * Tema.escala, (parent ? parent.width : 460) - 32 * Tema.escala)
+    height: columnaBanner.height + 28 * Tema.escala
+    radius: 13 * Tema.escala
 
     Timer {
         id: temporizadorAutoDescarte
@@ -44,7 +46,7 @@ Rectangle {
     Column {
         id: columnaBanner
         anchors.centerIn: parent
-        width: parent.width - 20 * Tema.escala
+        width: parent.width - 32 * Tema.escala
         spacing: 8 * Tema.escala
 
         Text {
@@ -53,7 +55,8 @@ Rectangle {
             text: Idioma.tf("etiqueta_invitacion_sala", [banner.fromUsername]) +
                   (banner.nombreSala !== "" ? " (" + banner.nombreSala + ")" : "")
             color: Tema.colorTexto
-            font.pixelSize: 11 * Tema.escala
+            font.family: Tema.fuenteElegante
+            font.pixelSize: 17 * Tema.escala
         }
         Row {
             anchors.right: parent.right

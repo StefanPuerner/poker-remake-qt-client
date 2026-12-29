@@ -6,7 +6,9 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-Rectangle {
+Superficie {
+    tipo: "panel"
+    colorHilo: Tema.colorAccent
     id: banner
     property string versionRemota: ""
     property string urlRelease: ""
@@ -26,17 +28,17 @@ Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.topMargin: 16 * Tema.escala
     z: 200
+    transform: Translate { id: bajada }
+    onVisibleChanged: if (visible) entrada.restart()
+    NumberAnimation { id: entrada; target: bajada; property: "y"; from: -banner.height - 20 * Tema.escala; to: 0; duration: 280; easing.type: Easing.OutCubic }
     width: Math.min(440 * Tema.escala, (parent ? parent.width : 440) - 40 * Tema.escala)
     height: filaBanner.height + 24 * Tema.escala
-    radius: 10 * Tema.escala
-    color: Tema.colorPanel
-    border.width: 1
-    border.color: Tema.colorAccent
+    radius: 13 * Tema.escala
 
     Row {
         id: filaBanner
         anchors.centerIn: parent
-        width: parent.width - 24 * Tema.escala
+        width: parent.width - 32 * Tema.escala
         spacing: 12 * Tema.escala
 
         Text {
@@ -45,7 +47,8 @@ Rectangle {
             wrapMode: Text.WordWrap
             text: Idioma.tf("etiqueta_version_nueva_banner", [banner.versionRemota])
             color: Tema.colorTexto
-            font.pixelSize: 12 * Tema.escala
+            font.family: Tema.fuenteElegante
+            font.pixelSize: 17 * Tema.escala
         }
         Row {
             id: botonesBanner

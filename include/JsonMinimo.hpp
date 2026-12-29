@@ -7,7 +7,7 @@
  * forma = "busca esta clave y lee hasta su valor" -- mismo espíritu que
  * net::Protocol para el protocolo del juego (ver su propio comentario),
  * pero compartido entre los clientes de APIs externas (LlmHttpClient,
- * ClaudeModeradorImagen) para no duplicar la misma docena de líneas en cada
+ * ModeradorFotos) para no duplicar la misma docena de líneas en cada
  * uno. Header-only a propósito: ninguno de los dos necesita más.
  */
 #pragma once

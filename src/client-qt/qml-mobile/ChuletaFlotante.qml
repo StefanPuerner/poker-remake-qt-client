@@ -9,101 +9,85 @@ import QtQuick
 import PokerQuickMobile
 import QtQuick.Controls
 
-Popup {
+PopupRoyal {
     id: chuletaFlotante
 
     modal: true
     focus: true
     x: (parent.width - width) / 2
     y: (parent.height - height) / 2
-    width: Math.min(parent.width - 48 * Tema.escala, 420 * Tema.escala)
-    height: Math.min(parent.height - 48 * Tema.escala, 520 * Tema.escala)
+    width: Math.min(parent.width - 24 * Tema.escala, 760 * Tema.escala)
     padding: 18 * Tema.escala
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-    onOpened: EstadoOverlays.popupActivo = chuletaFlotante
-    onClosed: if (EstadoOverlays.popupActivo === chuletaFlotante) EstadoOverlays.popupActivo = null
 
-    background: Rectangle {
-        color: Tema.colorPanel
-        radius: 12 * Tema.escala
-        border.width: 1
-        border.color: Tema.colorBorde
-    }
 
     contentItem: Column {
-        id: columnaChuleta
-        spacing: 12 * Tema.escala
-
-        Row {
-            id: filaTituloChuleta
-            width: parent.width
-            Text {
-                width: parent.width - botonCerrarChuleta.width
-                text: "Ranking de manos"
-                color: Tema.colorTexto
-                font.family: Tema.fuenteElegante
-                font.pixelSize: 16 * Tema.escala
-            }
-            BotonContorno {
-                id: botonCerrarChuleta
-                text: "✕"
-                onClicked: chuletaFlotante.close()
-            }
+        spacing: 10 * Tema.escala
+        CabeceraPopup {
+            id: cabecera
+            width: chuletaFlotante.availableWidth
+            texto: Idioma.t("chuleta_titulo")
+            onCerrar: chuletaFlotante.close()
         }
-
-        ScrollView {
-            width: parent.width
-            // "parent.height" (el de columnaChuleta) NO vale aquí: una
-            // Column sin ancla ni altura explícita se mide sumando la
-            // altura de sus hijos -- y este ScrollView es uno de esos
-            // hijos, así que "parent.height" sería circular (se resuelve
-            // al alto natural del contenido SIN recortar, más alto que
-            // el hueco real del popup -- por eso las últimas cartas se
-            // salían por debajo del recuadro visible). El alto real
-            // disponible es el del propio Popup (availableHeight, ya
-            // descuenta el padding), menos la fila del título y el
-            // espaciado entre ambos.
-            height: chuletaFlotante.availableHeight - filaTituloChuleta.height - columnaChuleta.spacing
+        Flickable {
+            width: chuletaFlotante.availableWidth
+            height: Math.min(rejilla.height, (chuletaFlotante.parent ? chuletaFlotante.parent.height : 400) - 24 * Tema.escala - 2 * chuletaFlotante.padding - cabecera.height - 10 * Tema.escala)
+            contentHeight: rejilla.height
             clip: true
-            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-
-            Column {
-                width: chuletaFlotante.contentItem.width
-                spacing: 12 * Tema.escala
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollIndicator.vertical: IndicadorFino {}
+            Grid {
+                id: rejilla
+                width: parent.width
+                columns: 2
+                flow: Grid.TopToBottom
+                rows: 5
+                columnSpacing: 18 * Tema.escala
+                rowSpacing: 5 * Tema.escala
                 Repeater {
                     model: [
-                        { nombre: "1. Escalera Real", cartas: ["AS", "KS", "QS", "JS", "TS"] },
-                        { nombre: "2. Escalera Color", cartas: ["9H", "8H", "7H", "6H", "5H"] },
-                        { nombre: "3. Póker", cartas: ["KS", "KH", "KD", "KC", "5S"] },
-                        { nombre: "4. Full House", cartas: ["JS", "JH", "JD", "4C", "4S"] },
-                        { nombre: "5. Color", cartas: ["AC", "JC", "8C", "6C", "2C"] },
-                        { nombre: "6. Escalera", cartas: ["TS", "9H", "8D", "7C", "6S"] },
-                        { nombre: "7. Trío", cartas: ["7S", "7H", "7D", "KC", "2S"] },
-                        { nombre: "8. Doble Pareja", cartas: ["QS", "QH", "9D", "9C", "4S"] },
-                        { nombre: "9. Pareja", cartas: ["TS", "TH", "KD", "6C", "2S"] },
-                        { nombre: "10. Carta Alta", cartas: ["AS", "JH", "8D", "6C", "3S"] }
+                        { clave: "combo_escalera_real", cartas: ["AS", "KS", "QS", "JS", "TS"] },
+                        { clave: "combo_escalera_color", cartas: ["9H", "8H", "7H", "6H", "5H"] },
+                        { clave: "combo_poker", cartas: ["KS", "KH", "KD", "KC", "5S"] },
+                        { clave: "combo_full_house", cartas: ["JS", "JH", "JD", "4C", "4S"] },
+                        { clave: "combo_color", cartas: ["AC", "JC", "8C", "6C", "2C"] },
+                        { clave: "combo_escalera", cartas: ["TS", "9H", "8D", "7C", "6S"] },
+                        { clave: "combo_trio", cartas: ["7S", "7H", "7D", "KC", "2S"] },
+                        { clave: "combo_doble_pareja", cartas: ["QS", "QH", "9D", "9C", "4S"] },
+                        { clave: "combo_pareja", cartas: ["TS", "TH", "KD", "6C", "2S"] },
+                        { clave: "combo_carta_alta", cartas: ["AS", "JH", "8D", "6C", "3S"] }
                     ]
-                    delegate: Column {
+                    delegate: Item {
+                        id: mano
                         required property var modelData
                         required property int index
-                        width: parent.width
-                        spacing: 4 * Tema.escala
+                        width: (rejilla.width - rejilla.columnSpacing) / 2
+                        height: 49 * Tema.escala
                         Text {
-                            text: modelData.nombre
-                            color: index < 3 ? Tema.colorAccent : Tema.colorTextoTenue
-                            font.bold: index < 3
-                            font.pixelSize: 12 * Tema.escala
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: cartas.left
+                            anchors.rightMargin: 8 * Tema.escala
+                            wrapMode: Text.WordWrap
+                            text: (mano.index + 1) + ". " + Idioma.t(mano.modelData.clave)
+                            color: mano.index < 3 ? Tema.colorOroTexto : Tema.colorTexto
+                            font.pixelSize: 16.5 * Tema.escala
+                            font.bold: true
+                            font.family: Tema.fuenteElegante
                         }
                         Row {
+                            id: cartas
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
                             spacing: 3 * Tema.escala
                             Repeater {
-                                model: modelData.cartas
+                                model: mano.modelData.cartas
                                 delegate: Carta {
                                     required property string modelData
                                     codigo: modelData
-                                    width: 42 * Tema.escala
-                                    height: 58 * Tema.escala
+                                    width: 33 * Tema.escala
+                                    height: 47 * Tema.escala
                                 }
                             }
                         }
