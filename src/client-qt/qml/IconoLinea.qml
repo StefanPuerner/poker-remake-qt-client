@@ -3,7 +3,8 @@
 // muchos símbolos no están en la fuente de Android y salían como cuadrados.
 //
 // nombre: atras | adelante | menu | ajustes | chat | cerrar | ojo | ojoTachado |
-//         persona | ayuda | lupa | mas | panel | info | candado | lapiz | basura | refrescar
+//         persona | ayuda | lupa | mas | panel | info | candado | lapiz | basura | refrescar |
+//         opciones | bandera | prohibido | quitarPersona
 pragma ComponentBehavior: Bound
 import QtQuick
 
@@ -71,6 +72,15 @@ Canvas {
             c.stroke(); punto(12, 18.8, 1.45); break;
         case "info": punto(12, 6, 1.5); linea([12, 11, 12, 18.5]); break;
         case "lupa": aro(10.5, 10.5, 5.6); linea([15, 15, 20, 20]); break;
+        case "opciones": punto(12, 5.4, 1.75); punto(12, 12, 1.75); punto(12, 18.6, 1.75); break;
+        case "bandera":
+            linea([6, 20.5, 6, 4]);
+            c.beginPath(); c.moveTo(6, 4.8); c.quadraticCurveTo(9.5, 3, 12.5, 4.8); c.quadraticCurveTo(15.5, 6.6, 19, 4.8);
+            c.lineTo(19, 13); c.quadraticCurveTo(15.5, 14.8, 12.5, 13); c.quadraticCurveTo(9.5, 11.2, 6, 13); c.stroke(); break;
+        case "prohibido": aro(12, 12, 7.6); linea([6.7, 17.3, 17.3, 6.7]); break;
+        case "quitarPersona":
+            c.beginPath(); c.arc(9.5, 8.2, 3.7, 0, Math.PI * 2); c.stroke();
+            c.beginPath(); c.arc(9.5, 20.4, 6.6, Math.PI, 0, false); c.stroke(); linea([15.6, 9.2, 21, 9.2]); break;
         case "hecho": linea([5, 12.8, 10, 17.8, 19, 7.2]); break;
         case "menos": linea([5, 12, 19, 12]); break;
         case "mas": linea([12, 5, 12, 19]); linea([5, 12, 19, 12]); break;

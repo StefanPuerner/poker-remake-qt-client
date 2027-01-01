@@ -10,11 +10,6 @@ contra bots. Clientes para Windows, Linux y Android, hechos con Qt Quick.
 Este repo trae **los dos clientes**, escritorio y móvil, y todo lo necesario para
 compilarlos, incluido el motor de juego. **No incluye el servidor**, que es privado.
 
-> El código de este repo va por delante de la última versión publicada: las capturas y
-> parte de lo que se cuenta aquí (el diseño nuevo, las temporadas, recuperar la
-> contraseña) llegarán con la próxima. Lo que trae cada una está en su
-> [Release](https://github.com/StefanPuerner/poker-remake-qt-client/releases).
-
 ## Capturas
 
 <table>

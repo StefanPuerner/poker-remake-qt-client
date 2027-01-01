@@ -17,7 +17,11 @@ Item {
     required property bool refrescandoSalas
     required property bool refrescandoGuardadas
     required property string mensajeError
+    /// El servidor se va a reiniciar y no abre mesas.
+    property bool cerrado: false
+    property bool permiteLocal: true
     signal crearSalaPedido()
+    signal jugarConBots()
     signal verGuardadasPedido(bool ver)
     signal refrescarSalasPedido()
     signal refrescarGuardadasPedido()
@@ -48,13 +52,14 @@ Item {
             onClicked: raiz.verGuardadasPedido(!raiz.viendoGuardadas)
         }
         BotonContorno {
-            visible: !raiz.offline
+            visible: !raiz.offline && !raiz.cerrado
             text: Idioma.t("salas_codigo")
             sinSombra: true
             implicitHeight: 42 * Tema.escala
             onClicked: campoCodigo.abrir("")
         }
         BotonRelleno {
+            visible: raiz.offline || !raiz.cerrado
             text: raiz.offline ? Idioma.t("boton_partida_local_corto") : Idioma.t("salas_crear")
             implicitHeight: 42 * Tema.escala
             onClicked: raiz.crearSalaPedido()
@@ -79,7 +84,7 @@ Item {
     // ── Salas ────────────────────────────────────────────────────────────
     GridView {
         id: rejilla
-        visible: !raiz.viendoGuardadas && !raiz.offline
+        visible: !raiz.viendoGuardadas && !raiz.offline && !raiz.cerrado
         anchors.top: aviso.visible ? aviso.bottom : barra.bottom
         anchors.topMargin: 8 * Tema.escala
         anchors.left: parent.left
@@ -120,6 +125,15 @@ Item {
         texto: Idioma.t("vacio_sin_salas")
         textoBoton: Idioma.t("salas_crear")
         onPulsado: raiz.crearSalaPedido()
+    }
+
+    PantallaVacia {
+        visible: raiz.cerrado && !raiz.viendoGuardadas && !raiz.offline
+        anchors.centerIn: rejilla
+        palo: "D"
+        texto: Idioma.t("salas_actualizando")
+        textoBoton: raiz.permiteLocal ? Idioma.t("salas_mientras_bots") : ""
+        onPulsado: raiz.jugarConBots()
     }
 
     // ── Partidas guardadas ───────────────────────────────────────────────

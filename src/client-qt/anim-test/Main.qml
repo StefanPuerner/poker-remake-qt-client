@@ -238,13 +238,43 @@ ApplicationWindow {
                              "D/SB/BB = " + m.dealerNombre + "/" + m.sbNombre + "/" + m.bbNombre);
                 v._revisarSd("reparto" + (v._pasoSd - 20), e.nRepartos === (v._pasoSd - 20) && !m.repartiendo && !m.sinCartas, "reparto siguiente " + e.nRepartos);
                 v._pasoSd = v._pasoSd - 20;   // siguiente secuencia (1 -> paso 1, 2 -> paso 2, 3 -> fin)
-                if (v._pasoSd === 3) v._pasoSd = 99;
+                if (v._pasoSd === 3) v._pasoSd = 30;
                 return;
+            }
+            // Empates: los avisos llegan de uno en uno y tienen que salir en UNA cinta y UN sonido.
+            if (v._pasoSd === 30) {
+                m.anunciarGanadorBote(0, "Ana", 251, true, "Pareja");
+                m.anunciarGanadorBote(0, "Tú", 250, true, "Pareja");
+                v._pasoSd = 31; return;
+            }
+            if (v._pasoSd === 31) {
+                v._revisarSd("empate propio", m.textoCinta === Idioma.tf("banda_empatas", ["Ana", "250"]) + "   ·   Pareja", m.textoCinta);
+                v._revisarSd("empate propio", m.ganadoresMano.length === 2 && e.nGanadores === 6, "anuncios " + e.nGanadores);
+                m.olvidarGrupo();
+                m.anunciarGanadorBote(0, "Ana", 101, true, "");
+                m.anunciarGanadorBote(0, "Bot2", 100, true, "");
+                m.anunciarGanadorBote(0, "Bot3", 100, true, "");
+                v._pasoSd = 32; return;
+            }
+            if (v._pasoSd === 32) {
+                v._revisarSd("empate ajeno", m.textoCinta === Idioma.tf("banda_empate", [Idioma.lista(["Ana", "Bot2", "Bot3"]), "100"]), m.textoCinta);
+                // Uno que llega tarde corrige la cinta sin volver a sonar; otro bote es otro anuncio.
+                m.anunciarGanadorBote(0, "Bot4", 100, true, "");
+                v._pasoSd = 33; return;
+            }
+            if (v._pasoSd === 33) {
+                v._revisarSd("empate tardío", m.textoCinta === Idioma.tf("banda_empate_varios", [4, "100"]) && e.nGanadores === 7, m.textoCinta + " / " + e.nGanadores);
+                m.anunciarGanadorBote(1, "Bot2", 900, true, "");
+                v._pasoSd = 34; return;
+            }
+            if (v._pasoSd === 34) {
+                v._revisarSd("otro bote", m.textoCinta === Idioma.tf("banda_gana_otro", ["Bot2", "900"]), m.textoCinta);
+                v._pasoSd = 99; return;
             }
             if (v._pasoSd === 99) {
                 pasoSd.stop();
                 v._revisarSd("sonido", banco.reproducidos > 20 && banco.errores === 0, "golpes " + banco.reproducidos + " errores " + banco.errores);
-                v._revisarSd("eventos", e.nGanadores === 5 && e.nEliminados === 2, "ganadores " + e.nGanadores + " eliminados " + e.nEliminados);
+                v._revisarSd("eventos", e.nGanadores === 8 && e.nEliminados === 2, "ganadores " + e.nGanadores + " eliminados " + e.nEliminados);
                 Disco.escribir(ventana.dirSonidos + "/autoprueba-showdown.txt",
                                v._problemasSd.length === 0 ? "OK" : "FALLA: " + v._problemasSd.join("; "));
                 Qt.exit(v._problemasSd.length === 0 ? 0 : 1);

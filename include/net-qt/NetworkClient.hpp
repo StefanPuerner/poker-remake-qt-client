@@ -288,6 +288,7 @@ class NetworkClient : public QObject {
   Q_INVOKABLE void refrescarSalas(const QString& host, quint16 puerto) {
     enviarPeticionEfimera(host, puerto, net::buildMsg(net::MsgType::LISTAR_SALAS),
         [this](const std::string& payload) {
+          avisarCierre(payload, "cierre");
           emit salasActualizadas(
               QString::fromStdString(net::jsonGetStr(payload, "salas")));
         });
@@ -481,6 +482,102 @@ class NetworkClient : public QObject {
     }, kTimeoutCuentaMs);
   }
 
+  // ── Convivencia (Convivencia.cpp) ──────────────────────────────────────────
+  // Todas contestan con convivenciaRespuesta(accion, ok, mensaje, accountId).
+  Q_INVOKABLE void quitarAmigo(const QString& host, quint16 puerto, QString token, int accountId) {
+    pedirConvivencia(host, puerto, "quitar", net::MsgType::QUITAR_AMIGO, token, accountId);
+  }
+  Q_INVOKABLE void bloquearJugador(const QString& host, quint16 puerto, QString token, int accountId) {
+    pedirConvivencia(host, puerto, "bloquear", net::MsgType::BLOQUEAR, token, accountId);
+  }
+  Q_INVOKABLE void desbloquearJugador(const QString& host, quint16 puerto, QString token, int accountId) {
+    pedirConvivencia(host, puerto, "desbloquear", net::MsgType::DESBLOQUEAR, token, accountId);
+  }
+  Q_INVOKABLE void denunciar(const QString& host, quint16 puerto, QString token, int accountId, QString que,
+                             QString motivo, QString nota, bool bloquear) {
+    pedirConvivencia(host, puerto, "denunciar", net::MsgType::DENUNCIAR, token, accountId,
+                     {{"que", que.toStdString()},
+                      {"motivo", motivo.toStdString()},
+                      {"nota", nota.toStdString()},
+                      {"bloquear", bloquear ? "1" : "0"}});
+  }
+  Q_INVOKABLE void marcarAvisoVisto(const QString& host, quint16 puerto, QString token, int id) {
+    pedirConvivencia(host, puerto, "aviso", net::MsgType::MARCAR_AVISO_VISTO, token, 0,
+                     {{"id", std::to_string(id)}});
+  }
+  /// Si sale bien llega logoutOk(), como al cerrar sesión: aquí tampoco queda nada de la cuenta.
+  Q_INVOKABLE void borrarCuenta(const QString& host, quint16 puerto, QString token, QString password) {
+    pedirConvivencia(host, puerto, "borrar", net::MsgType::BORRAR_CUENTA, token, 0,
+                     {{"password", password.toStdString()}});
+  }
+  Q_INVOKABLE void listarBloqueados(const QString& host, quint16 puerto) {
+    if (token_.isEmpty()) return;
+    consultarCuenta(host, puerto, token_,
+        net::buildMsg(net::MsgType::LISTAR_BLOQUEADOS, {{"token", token_.toStdString()}}),
+        [this](const std::string& payload) {
+          if (net::jsonGetStr(payload, "evento") != "BLOQUEADOS_LISTA") return;
+          emit bloqueadosActualizados(
+              parsearFilasChat(net::jsonGetStr(payload, "bloqueados"), {"accountId", "username"}));
+        });
+  }
+
+  Q_INVOKABLE void adminDenuncias(const QString& host, quint16 puerto, QString token) {
+    enviarPeticionEfimera(host, puerto,
+        net::buildMsg(net::MsgType::ADMIN_DENUNCIAS, {{"token", token.toStdString()}}),
+        [this](const std::string& payload) {
+          if (net::jsonGetStr(payload, "evento") != "ADMIN_DENUNCIAS_LISTA") return;
+          emit adminDenunciasActualizadas(
+              parsearFilasChat(net::jsonGetStr(payload, "denuncias"),
+                               {"id", "accountId", "que", "motivo", "fecha", "sanciones", "username", "de", "nota"}),
+              parsearFilasChat(net::jsonGetStr(payload, "suspendidas"),
+                               {"accountId", "username", "motivo", "desde", "hasta", "sanciones"}));
+        });
+  }
+  /// La copia de lo denunciado: fotos (como "data:", vacías si no hay) y lo que dijo.
+  Q_INVOKABLE void adminContenidoDenuncia(const QString& host, quint16 puerto, QString token, int id) {
+    enviarPeticionEfimera(host, puerto, net::buildMsg(net::MsgType::ADMIN_DENUNCIA_CONTENIDO, {
+        {"token", token.toStdString()}, {"id", std::to_string(id)},
+    }), [this](const std::string& payload) {
+      if (net::jsonGetStr(payload, "evento") != "ADMIN_DENUNCIA_CONTENIDO") return;
+      const auto imagen = [&payload](const char* campo) {
+        const std::string b64 = net::jsonGetStr(payload, campo);
+        return b64.empty() ? QString() : "data:image/jpeg;base64," + QString::fromStdString(b64);
+      };
+      emit adminContenidoRecibido(net::jsonGetInt(payload, "id"), imagen("foto"), imagen("foto_mesa"),
+                                  parsearFilasChat(net::jsonGetStr(payload, "texto"), {"hora", "sitio", "texto"}));
+    }, kTimeoutCuentaMs);
+  }
+  /// @p minutos: "" = solo mirar, "-1" = dejarlo estar, "0" = ya; si no, lo que se espera a las mesas.
+  Q_INVOKABLE void adminServidor(const QString& host, quint16 puerto, QString token, QString minutos) {
+    enviarPeticionEfimera(host, puerto,
+        net::buildMsg(net::MsgType::ADMIN_SERVIDOR,
+                      {{"token", token.toStdString()}, {"minutos", minutos.toStdString()}}),
+        [this](const std::string& payload) {
+          if (net::jsonGetStr(payload, "evento") != "ADMIN_SERVIDOR_ESTADO") {
+            emit adminServidorActualizado({{"responde", false}});
+            return;
+          }
+          emit adminServidorActualizado(
+              {{"responde", true},
+               {"segundos", net::jsonGetInt(payload, "segundos")},
+               {"desde", QString::fromStdString(net::jsonGetStr(payload, "desde")).toLongLong()},
+               {"mesas", parsearFilasChat(net::jsonGetStr(payload, "mesas"), {"jugadores", "mano", "manos", "nombre"})}});
+        });
+  }
+  Q_INVOKABLE void adminResolverDenuncia(const QString& host, quint16 puerto, QString token, int id, QString hacer,
+                                         int dias) {
+    pedirConvivencia(host, puerto, "admin", net::MsgType::ADMIN_RESOLVER_DENUNCIA, token, 0,
+                     {{"id", std::to_string(id)}, {"hacer", hacer.toStdString()}, {"dias", std::to_string(dias)}});
+  }
+  /// @p dias: 0 = para siempre, -1 = levantar la suspensión.
+  Q_INVOKABLE void adminSuspender(const QString& host, quint16 puerto, QString token, QString username, QString motivo,
+                                  int dias) {
+    pedirConvivencia(host, puerto, "admin", net::MsgType::ADMIN_SUSPENDER, token, 0,
+                     {{"username", username.toStdString()},
+                      {"motivo", motivo.toStdString()},
+                      {"dias", std::to_string(dias)}});
+  }
+
   /// Reautenticación silenciosa con el token que el cliente ya tenía
   /// guardado (Settings) -- se llama al arrancar, antes de mostrar Inicio.
   Q_INVOKABLE void iniciarSesionConToken(const QString& host, quint16 puerto, QString token) {
@@ -650,10 +747,18 @@ class NetworkClient : public QObject {
     if (token.isEmpty()) return;
     consultarCuenta(host, puerto, token,
         net::buildMsg(net::MsgType::CONSULTAR_ESTADISTICAS, {{"token", token.toStdString()}}),
-        [this](const std::string& payload) {
-          if (net::jsonGetInt(payload, "sesion_cerrada") == 1) { emit sesionCerrada(); return; }
+        [this, token](const std::string& payload) {
+          if (net::jsonGetInt(payload, "sesion_cerrada") == 1) {
+            emit sesionCerrada(QString::fromStdString(net::jsonGetStr(payload, "mensaje")));
+            return;
+          }
           QVariantMap m;
           m["esAdmin"] = net::jsonGetInt(payload, "es_admin") != 0;
+          m["denuncias"] = net::jsonGetInt(payload, "denuncias");
+          // Un administrador pudo cambiarlo (Convivencia.cpp).
+          m["username"] = QString::fromStdString(net::jsonGetStr(payload, "username"));
+          if (!m["username"].toString().isEmpty() && token == token_) nombre_ = m["username"].toString();
+          m["aviso"] = QString::fromStdString(net::jsonGetStr(payload, "aviso"));  // "id|tipo|motivo"
           // Un servidor anterior no lo manda: sin la clave, no se ofrece ni se avisa.
           const std::string codigoEn = net::jsonGetStr(payload, "codigo_recuperacion");
           if (!codigoEn.empty()) m["codigoRecuperacionEn"] = QString::fromStdString(codigoEn).toLongLong();
@@ -1615,8 +1720,14 @@ class NetworkClient : public QObject {
   void recuperacionOk(int accountId, QString username, QString token, QString codigo);
   void codigoRecuperacionCreado(QString codigo);
   void codigoRecuperacionError(QString mensaje);
-  /// La sesión abierta ha dejado de valer: se cambió la contraseña en otro sitio.
-  void sesionCerrada();
+  /// La sesión abierta ha dejado de valer: se cambió la contraseña en otro sitio, o la cuenta está
+  /// suspendida. @p mensaje dice cuál ("" con un servidor anterior).
+  void sesionCerrada(QString mensaje);
+  /// accion: "quitar", "bloquear", "desbloquear", "denunciar", "aviso", "borrar" o "admin".
+  void convivenciaRespuesta(QString accion, bool ok, QString mensaje, int accountId);
+  void bloqueadosActualizados(QVariantList bloqueados);
+  void adminDenunciasActualizadas(QVariantList denuncias, QVariantList suspendidas);
+  void adminContenidoRecibido(int id, QString foto, QString fotoMesa, QVariantList lineas);
   /// Respuesta a iniciarSesionConToken() con un token caducado/inválido --
   /// limpiar el token guardado en Settings y quedarse en Inicio/Login.
   void sesionInvalida(QString mensaje);
@@ -1770,6 +1881,12 @@ class NetworkClient : public QObject {
   void errorSala(QString mensaje);
   /// Respuesta a refrescarSalas(): "id:nombre:conectados:esperados;..." (puede ser "").
   void salasActualizadas(QString salasCsv);
+  /// El servidor se va a reiniciar: segundos hasta que las mesas se guarden (0 = al acabar esta
+  /// mano), o -1 si no. Llega con la lista de salas, en la mesa y al rechazar una entrada.
+  void cierreServidor(int segundos);
+  /// estado = { responde, segundos, desde, mesas: [{ jugadores, mano, manos, nombre }] }. Sin
+  /// respuesta (reiniciándose), solo responde = false.
+  void adminServidorActualizado(QVariantMap estado);
   /// Respuesta a comprobarConexion(): true si el servidor respondió algo,
   /// false si la conexión falló (host caído, puerto cerrado, sin red...).
   void conexionComprobada(bool conectado);
@@ -2021,6 +2138,34 @@ class NetworkClient : public QObject {
     return filas;
   }
 
+  /// Emite cierreServidor() con lo que diga @p campo. true si se está cerrando. Un servidor
+  /// anterior no lo manda: no se está cerrando. Sin respuesta no se sabe, y no se dice nada.
+  bool avisarCierre(const std::string& payload, const std::string& campo) {
+    if (payload.empty()) return false;
+    const QString valor = QString::fromStdString(net::jsonGetStr(payload, campo));
+    const int segundos = valor.isEmpty() ? -1 : valor.toInt();
+    emit cierreServidor(segundos);
+    return segundos >= 0;
+  }
+
+  void pedirConvivencia(const QString& host, quint16 puerto, const QString& accion, net::MsgType tipo,
+                        const QString& token, int accountId, net::JsonFields datos = {}) {
+    datos.emplace_back("token", token.toStdString());
+    if (accountId != 0) datos.emplace_back("account_id", std::to_string(accountId));
+    enviarPeticionEfimera(host, puerto, net::buildMsg(tipo, datos),
+        [this, accion, accountId](const std::string& payload, FalloEfimero fallo) {
+          const bool ok = net::jsonGetStr(payload, "evento") == "CONVIVENCIA_OK";
+          if (ok && accion == "borrar") {
+            olvidarSesion();
+            emit logoutOk();
+          }
+          emit convivenciaRespuesta(accion, ok,
+                                    fallo != FalloEfimero::Ninguno ? claveDeFallo(fallo)
+                                                                   : QString::fromStdString(net::jsonGetStr(payload, "mensaje")),
+                                    accountId);
+        }, kTimeoutCuentaMs);
+  }
+
   /// Despacha un mensaje llegado por presenciaSocket_. Lo que no conoce, se ignora.
   void despacharPushPresencia(const std::string& payload) {
     net::MsgType tipo = net::strToMsgType(net::jsonGetStr(payload, "type"));
@@ -2066,7 +2211,7 @@ class NetworkClient : public QObject {
         // Mientras no había conexión pudieron cambiar cosas sin aviso.
         emit presenciaAbierta();
       } else if (evento == "PRESENCIA_ERROR") {
-        emit sesionCerrada();
+        emit sesionCerrada(QString::fromStdString(net::jsonGetStr(payload, "mensaje")));
       }
     }
   }
@@ -2873,9 +3018,11 @@ class NetworkClient : public QObject {
               // muerta en el próximo arranque.
               olvidarSesionEnDisco();
               QString mensaje = QString::fromStdString(net::jsonGetStr(payload, "mensaje"));
+              if (avisarCierre(payload, "cierre")) mensaje = "salas_actualizando";
               // Mismo motivo que ERROR_NOMBRE más abajo: el servidor cierra
               // el socket justo después — no hay nada que reconectar.
               conectadoAlgunaVez_ = false;
+              desconexionEsperada_ = true;  // si no, ese cierre se enseña como error y tapa el motivo
               emit errorSala(mensaje);
             } else if (evento == "ERROR_NOMBRE") {
               QString mensaje = QString::fromStdString(net::jsonGetStr(payload, "mensaje"));
@@ -2885,6 +3032,7 @@ class NetworkClient : public QObject {
               // de 60s por error — aquí no hay nada que reconectar, solo
               // hay que dejar que el usuario pruebe otro nombre.
               conectadoAlgunaVez_ = false;
+              desconexionEsperada_ = true;
               emit nombreRechazado(mensaje);
             } else if (evento == "INICIO_MANO") {
               int mano = net::jsonGetInt(payload, "mano");
@@ -3114,6 +3262,8 @@ class NetworkClient : public QObject {
               QString jugadoresStr =
                   QString::fromStdString(net::jsonGetStr(payload, "jugadores"));
               emit saldosActualizados(jugadoresStr);
+            } else if (evento == "CIERRE_SERVIDOR") {
+              avisarCierre(payload, "segundos");
             } else if (evento == "GUARDANDO_PARTIDA") {
               // El host lo pidió, pero el servidor cierra el socket de
               // TODOS los clientes al terminar de guardar — no solo del que

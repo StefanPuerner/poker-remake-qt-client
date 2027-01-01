@@ -1,66 +1,55 @@
-# PokerRemake v0.15.0
+# PokerRemake v0.16.0
+
+La actualización más grande hasta ahora: diseño nuevo, temporadas y bots rehechos.
 
 ## Novedades
 
-### Foto propia en la mesa
-- **Tapete con tu propia foto**: en la tienda aparece **"Foto propia"** (200 Tréboles,
-  nivel 22). Una vez comprado, sube una foto y se verá como tapete de la mesa cuando
-  seas el anfitrión o cuando te sientes en una mesa que la use.
-- **Recorte a la forma de la mesa**: al subir la foto ajustas exactamente el trozo que
-  se verá, con la misma proporción de la pastilla de la mesa.
-- **Hasta 4 fotos guardadas**: tienes cuatro huecos para tus fotos. Puedes cambiar entre
-  ellas desde el mismo menú sin subirlas otra vez.
-- **Límites**: puedes subir **4 fotos de mesa por semana**. Las fotos se revisan
-  automáticamente antes de aceptarse.
-- **Foto de perfil**: un cambio al día, como antes.
+### Diseño nuevo
+- **Toda la interfaz rehecha**, en el PC y en el móvil: portada, mesa, tienda, retos,
+  ranking y cuenta, con metales, paño y relieve.
+- **En el PC, el panel de historial y chat se pliega** para dejar más sitio a la mesa, y
+  recuerda cómo lo dejaste.
+- **Entrada más fluida**: la app abre con tus últimos datos y los pone al día después.
 
-### Fichas orbitando (efecto de marco)
-- El antiguo "Destello" pasa a llamarse **"Fichas orbitando"**: tres fichas de casino
-  que giran alrededor del marco.
-- Puedes elegir **el color de las fichas** al equiparlo: dorado (el de siempre), rojo,
-  azul, verde, negro o blanco.
+### Temporadas
+- **Clasificación por temporada**: todos empiezan con 1.000 puntos. Se juega en partidas
+  oficiales, con al menos 2 jugadores con cuenta y 5 manos.
+- **Premios para siempre**: el podio se lleva marco, título y mesa de campeón; el primero,
+  además, el aura. Con las partidas mínimas y sin podio, 200 Tréboles.
+- **Vitrina**: todos los premios a la vista y cómo se gana cada uno.
+- **Escalera de retos propia** y objetos de temporada en la tienda.
+- La Temporada 0 dura hasta el **31 de enero de 2027**. Después llega la del Hielo.
 
-### Crear sala, nuevo formulario
-- **En el móvil**, el formulario va a pantalla completa, en tres pasos: Sala, Partida y
-  Bots. Atrás y Continuar van a los lados de la pantalla.
-- **En el PC**, todo cabe en una sola pantalla, en cuatro bloques.
-- **Presets de duración**: Rápida, Mediana y Larga fijan las manos y el saldo inicial.
-  "A medida" te deja elegir tú.
-- **Solo lo que hace falta**: si no activas bots, no aparecen sus ajustes. Lo que
-  necesita explicación tiene un botón **"i"** que la despliega.
-- **"Nº asientos"** sustituye a "Jugadores": el número incluye a los bots si rellenas
-  los asientos libres.
-- **"Abierta tras iniciar"** está ahora en la parte de Partida.
-- **Al volver a crear una sala, el formulario empieza desde cero.**
+### Bots
+- **Motor de decisión nuevo**: tienen en cuenta cómo juega cada rival y se retiran menos
+  sin motivo.
+- **Cada bot tiene su carácter** y lo mantiene durante la partida.
 
-### Torneos Solitario
-- La escalera y los desafíos diarios se ven en **mosaico**, en el móvil y en el PC.
-- La escalera ya solo se desplaza en vertical.
-- En la mesa, el aro del temporizador se ve siempre por encima del avatar, marco y foto incluidos.
-- Se ha quitado el aviso de "Experimental" de esta pestaña.
+### Amigos y convivencia
+- **Quién está en línea, de verdad**: ves si un amigo está en una mesa, en un reto o
+  jugando con bots. Sus cambios de foto y de perfil llegan sin reiniciar.
+- **Quitar amigos, bloquear y denunciar** una foto, un nombre o un mensaje.
 
-### Modo espectador (experimental)
-- Puedes **observar una mesa sin sentarte**: tocas una sala y eliges **"Observar"**.
-  Ves la mesa y las cartas comunitarias, pero no las cartas de los jugadores ni el chat.
-- Es una función nueva. Si algo no va bien, dinos qué pasó.
+### Tu cuenta
+- **Recuperar la contraseña con un código**, sin dar ningún correo. Si ya tenías cuenta,
+  crea el tuyo en **Cuenta > Nombre y acceso** y guárdalo.
+- **Borrar la cuenta** desde la propia app.
+- Cambiar la contraseña cierra la sesión en tus demás dispositivos.
+- **Tu foto de perfil y de mesa** también se ven en las partidas sin conexión.
 
-### Cuenta (móvil)
-- Las estadísticas de partida van en dos columnas, una junto a la otra.
-- El cambio de nombre de usuario y de contraseña está ahora en un **pop-up**, con el
-  botón "Cambiar usuario o contraseña".
+### Reinicios del servidor sin cortes
+- Cuando haya que actualizar el servidor, la mesa avisa con tiempo. Si la partida no acaba
+  antes, se guarda al terminar la mano y la sigues después desde «Guardadas».
 
 ## Correcciones
-- **El cliente de escritorio podía quedarse colgado al mostrar el ganador de una mano**
-  cuando la mesa tenía foto de tapete.
-- **Textos pegados en el móvil**: el formulario, las estadísticas y los botones de
-  información tienen más espacio entre elementos.
-- **Flecha de "Más opciones"** en el móvil: ahora es un dibujo, no un carácter que faltaba en la fuente.
-- **El recorte de foto** en el móvil ajusta su tamaño a la pantalla, para que los botones
-  de Cancelar y Aceptar queden visibles.
+- **Los empates se anuncian como empates**: la cinta decía que ganaba uno solo de los
+  jugadores. Ahora salen todos los que se reparten el bote y cuánto se lleva cada uno.
+- **La app podía quedarse colgada al abrir algunos chats.**
+- **El all-in de los bots** respeta el tipo de límite de la mesa.
+- **Las salas vacías** ya no se quedan en la lista.
+- Al entrar sin conexión, el aviso distingue si falla tu red o si el servidor no contesta.
 
 ## Qué conviene mirar al probar
-- **Foto propia**: que la foto se vea nítida en la mesa y que las cartas se lean encima.
-  Si una foto oscura o muy clara se ve mal, dinos cuál era.
-- **Crear sala en el móvil**: que todo quepa sin scroll en tu pantalla y que los
-  botones "i" se entiendan.
-- **Espectador**: si entrar a observar a mitad de partida funciona bien.
+- **Móvil**: si la mesa y la vitrina van fluidas, y si los botones del cajón de partida se
+  ven y se pulsan bien.
+- **Bots**: si alguno se retira o sube sin sentido, dinos la mano.

@@ -224,6 +224,23 @@ enum class MsgType {
     ADMIN_TEMPORADA,
     ADMIN_CODIGO_RECUPERACION,  ///< "token","username_destino" -- ADMIN_CODIGO_OK ("username","codigo") / _ERROR.
 
+    // Convivencia (Convivencia.cpp). Las que hacen algo contestan GAME_EVENT CONVIVENCIA_OK o
+    // CONVIVENCIA_ERROR ("mensaje"); las listas van en campos con \x1F entre datos y \x1E entre filas.
+    QUITAR_AMIGO,             ///< "token","account_id".
+    BLOQUEAR,                 ///< "token","account_id".
+    DESBLOQUEAR,              ///< "token","account_id".
+    LISTAR_BLOQUEADOS,        ///< "token" -- GAME_EVENT BLOQUEADOS_LISTA ("bloqueados": id,nombre).
+    DENUNCIAR,                ///< "token","account_id","que","motivo","nota","bloquear".
+    MARCAR_AVISO_VISTO,       ///< "token","id" -- el "aviso" de ESTADISTICAS_CUENTA.
+    BORRAR_CUENTA,            ///< "token","password".
+    /// "token" -- GAME_EVENT ADMIN_DENUNCIAS_LISTA: "denuncias" (id, cuenta, que, motivo, fecha, sanciones,
+    /// nombre, quién, nota) y "suspendidas" (cuenta, nombre, motivo, desde, hasta, sanciones).
+    ADMIN_DENUNCIAS,
+    ADMIN_DENUNCIA_CONTENIDO, ///< "token","id" -- GAME_EVENT igual llamado: "id","foto","foto_mesa" (base64),"texto".
+    ADMIN_RESOLVER_DENUNCIA,  ///< "token","id","hacer","dias" (ver AccountManager).
+    ADMIN_SERVIDOR,           ///< "token","minutos" -- mesas en juego y reinicio ordenado (Cierre.hpp). minutos: vacío = solo mirar, -1 = cancelar.
+    ADMIN_SUSPENDER,          ///< "token","username","motivo","dias" (0 = siempre, -1 = levantarla).
+
     // Foto de perfil (2026-10-02, ver docs/plan-actualizaciones-2026-09-30.md
     // § "Foto propia"). Base gratuita, sin tienda. "imagen_base64" ya llega
     // recortada a cuadrado/redimensionada/en JPEG desde el cliente -- el

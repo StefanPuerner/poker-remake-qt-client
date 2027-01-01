@@ -13,6 +13,8 @@ Item {
     property int objetivoManos: 0
     property int ciega: 0
     property bool conectado: true
+    /// Minutos para que la mesa se guarde porque el servidor se reinicia: 0 = al acabar esta mano, -1 = nada.
+    property int cierraEn: -1
     property bool espectador: false
     property bool cartasOcultas: false
     property alias panel: panel
@@ -53,9 +55,10 @@ Item {
         y: botonMenu.y + botonMenu.height + 6 * ctl.u
         radio: 8 * ctl.u
         separacion: 1.5
-        fuerzaHilo: 0.35
-        width: Math.max(textoMano.implicitWidth, textoCiegas.implicitWidth) + 16 * ctl.u
-        height: 33 * ctl.u
+        fuerzaHilo: ctl.cierraEn >= 0 ? 1 : 0.35
+        width: Math.max(textoMano.implicitWidth, textoCiegas.implicitWidth, textoCierre.visible ? textoCierre.implicitWidth : 0) + 16 * ctl.u
+        height: (ctl.cierraEn >= 0 ? 47 : 33) * ctl.u
+        Behavior on height { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         Column {
             anchors.centerIn: parent
             spacing: -1.5 * ctl.u
@@ -74,6 +77,16 @@ Item {
                 text: Idioma.tf("mesa_ciegas", [Idioma.num(Math.floor(ctl.ciega / 2)), Idioma.num(ctl.ciega)])
                 color: Tema.colorOroTexto
                 font.pixelSize: 11.5 * ctl.u
+                font.family: Tema.fuenteElegante
+            }
+            Text {
+                id: textoCierre
+                visible: ctl.cierraEn >= 0
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: ctl.cierraEn > 0 ? Idioma.tf("mesa_se_guarda", [ctl.cierraEn]) : Idioma.t("mesa_se_guarda_ya")
+                color: Tema.colorTexto
+                font.pixelSize: 11.5 * ctl.u
+                font.bold: true
                 font.family: Tema.fuenteElegante
             }
         }

@@ -55,6 +55,8 @@ Item {
     // arriba (2026-10-02) -- Mesa solo relaya la señal de Asiento hacia
     // quien de verdad posee el estado (Main.qml).
     signal alternarCartasOcultas()
+    /// Se ha tocado a un rival con cuenta.
+    signal verJugador(int accountId)
     // Tapete a pintar ("" = el del tema) -- lo resuelve Main.qml.
     property string tapete: ""
     // Borde de tapete (capas de tapete, 2026-09-30) -- mismo criterio.
@@ -512,15 +514,61 @@ Item {
     // Fin de mano: el ganador cobra. "participo" = el jugador propio seguía en la mano
     // (para decidir entre sonido de ganar y de perder).
     function anunciarGanador(nombre, premio, participo, combo) {
-        var esPropio = nombre === mesa.miNombreJugador;
-        if (mesa.ganadoresMano.indexOf(nombre) < 0) mesa.ganadoresMano = mesa.ganadoresMano.concat([nombre]);
-        if (mesa.allIns.indexOf(nombre) >= 0) lanzarEfectoAllIn(nombre, "gana");
-        cobrarBote([{ nombre: nombre, premio: premio }]);
-        var extra = combo ? "   ·   " + combo : "";
-        mostrarBanda((esPropio ? Idioma.tf("banda_ganas", [Idioma.num(premio)]) : Idioma.tf("banda_gana_otro", [nombre, Idioma.num(premio)])) + extra,
-                     esPropio ? "ganar" : "perder");
-        ganadorAnunciado(nombre, esPropio, premio, participo);
+        anunciarGanadores([{ nombre: nombre, premio: premio }], 0, participo, combo);
     }
+    // En el showdown llega un aviso POR GANADOR, y un empate son varios seguidos del mismo bote. Se
+    // juntan un instante y se anuncian una vez: de uno en uno, cada cinta pisaba a la anterior y un
+    // empate se leía «X gana». Si uno llega tarde, la cinta se corrige y solo cobra él.
+    property var grupoBote: null   // { numBote, lista: [{nombre, premio}], anunciados, participo, combo }
+    readonly property string textoCinta: banda.texto
+    Timer { id: juntarGanadores; interval: 90; onTriggered: mesa.anunciarGrupo() }
+    function anunciarGanadorBote(numBote, nombre, premio, participo, combo) {
+        var g = mesa.grupoBote;
+        if (g === null || g.numBote !== numBote || g.lista.some((x) => x.nombre === nombre)) {
+            if (juntarGanadores.running) anunciarGrupo();
+            g = { numBote: numBote, lista: [], anunciados: 0, participo: participo, combo: combo };
+        }
+        g.lista.push({ nombre: nombre, premio: premio });
+        mesa.grupoBote = g;
+        juntarGanadores.restart();
+    }
+    function anunciarGrupo() {
+        juntarGanadores.stop();
+        var g = mesa.grupoBote;
+        if (g === null || g.anunciados === g.lista.length) return;
+        var antes = g.anunciados;
+        g.anunciados = g.lista.length;
+        anunciarGanadores(g.lista, antes, g.participo, g.combo);
+    }
+    function olvidarGrupo() { juntarGanadores.stop(); mesa.grupoBote = null; }
+    // lista: los que se reparten un bote; los "yaAnunciados" primeros ya cobraron.
+    function anunciarGanadores(lista, yaAnunciados, participo, combo) {
+        var nuevos = lista.slice(yaAnunciados);
+        var mio = lista.find((x) => x.nombre === mesa.miNombreJugador);
+        for (var i = 0; i < nuevos.length; i++) {
+            var nombre = nuevos[i].nombre;
+            if (mesa.ganadoresMano.indexOf(nombre) < 0) mesa.ganadoresMano = mesa.ganadoresMano.concat([nombre]);
+            if (mesa.allIns.indexOf(nombre) >= 0) lanzarEfectoAllIn(nombre, "gana");
+        }
+        cobrarBote(nuevos);
+        var texto = lista.length > 1 ? textoEmpate(lista, mio)
+                  : mio ? Idioma.tf("banda_ganas", [Idioma.num(mio.premio)])
+                  : Idioma.tf("banda_gana_otro", [lista[0].nombre, Idioma.num(lista[0].premio)]);
+        mostrarBanda(texto + (combo ? "   ·   " + combo : ""), mio ? "ganar" : "perder");
+        // Un sonido por bote: en un empate propio sonaban a la vez el de perder y el de ganar.
+        if (yaAnunciados === 0)
+            ganadorAnunciado((mio || lista[0]).nombre, mio !== undefined, (mio || lista[0]).premio, participo);
+    }
+    function textoEmpate(lista, mio) {
+        var otros = lista.filter((x) => x !== mio).map((x) => x.nombre);
+        // Con muchos, los nombres no caben: se dice cuántos son.
+        if (mio) return otros.length > 2 ? Idioma.tf("banda_empatas_varios", [lista.length, Idioma.num(mio.premio)])
+                                         : Idioma.tf("banda_empatas", [Idioma.lista(otros), Idioma.num(mio.premio)]);
+        return otros.length > 3 ? Idioma.tf("banda_empate_varios", [lista.length, Idioma.num(premioComun(lista))])
+                                : Idioma.tf("banda_empate", [Idioma.lista(otros), Idioma.num(premioComun(lista))]);
+    }
+    // Lo que se lleva cada uno: las fichas sueltas que no se pueden dividir van al primero.
+    function premioComun(lista) { return Math.min.apply(null, lista.map((x) => x.premio)); }
     // ── Showdown sobre la misma mesa ─────────────────────────────────────────────
     // muestras: nombre -> {cartas: [c1, c2], combo: "Pareja", ganador: bool}. Quien está
     // aquí enseña su mano (avatar mínimo + cartas grandes + combinación). "mejoresGanadora"
@@ -529,7 +577,7 @@ Item {
     property var muestras: ({})
     property var mejoresGanadora: []
     // Botes del showdown, para las etiquetas compactas: [{numBote, cantidad,
-    // participantes: [{nombre, aporte}], ganador, premio}]. Al pulsar una se ven los detalles.
+    // participantes: [{nombre, aporte}], ganador, premio, ganadores: [{nombre, premio}]}]. Al pulsar una se ven los detalles.
     property var botesShowdown: []
     property int botePulsado: -1
 
@@ -586,6 +634,7 @@ Item {
     // o tras reconectar/resincronizar): los asientos vuelven a su aspecto normal de golpe.
     function reiniciarSinAnimar() {
         mesa.muestras = ({});
+        mesa.olvidarGrupo();
         mesa.ganadoresMano = [];
         mesa.mejoresGanadora = [];
         mesa.botesShowdown = [];
@@ -627,6 +676,7 @@ Item {
             }
         }
         mesa.muestras = ({});
+        mesa.olvidarGrupo();
         mesa.ganadoresMano = [];
         mesa.mejoresGanadora = [];
         mesa.botesShowdown = [];
@@ -1079,6 +1129,13 @@ Item {
                                 : (mesa.sinCartas || mesa.eliminados.indexOf(posicionador.nombre) >= 0 ? 0
                                    : (mesa.conCartas.length === 0 || mesa.conCartas.indexOf(posicionador.nombre) >= 0 ? 2 : 0))
             }
+            MouseArea {
+                anchors.fill: parent
+                enabled: !posicionador.esPropio && posicionador.accountId > 0
+                visible: enabled
+                cursorShape: Qt.PointingHandCursor
+                onClicked: mesa.verJugador(posicionador.accountId)
+            }
             // Lo que lleva apostado en esta calle.
             Pastilla {
                 readonly property var p: posicionador.esPropio
@@ -1198,6 +1255,8 @@ Item {
         id: detalleBote
         readonly property var bote: mesa.botePulsado >= 0 && mesa.botePulsado < mesa.botesShowdown.length
                                     ? mesa.botesShowdown[mesa.botePulsado] : null
+        readonly property var ganadores: bote === null ? [] : bote.ganadores ? bote.ganadores
+                                         : bote.ganador !== "" ? [{ nombre: bote.ganador, premio: bote.premio }] : []
         tipo: "panel"
         radio: 12 * mesa.u
         visible: bote !== null
@@ -1225,7 +1284,7 @@ Item {
                 delegate: Row {
                     id: filaPart
                     required property var modelData
-                    readonly property bool gana: modelData.nombre === (detalleBote.bote ? detalleBote.bote.ganador : "")
+                    readonly property bool gana: detalleBote.ganadores.some((x) => x.nombre === modelData.nombre)
                     width: contenidoDetalle.width
                     Text {
                         width: parent.width * 0.55
@@ -1247,7 +1306,13 @@ Item {
                 }
             }
             Text {
-                text: detalleBote.bote && detalleBote.bote.ganador !== "" ? Idioma.tf("bote_gana", [detalleBote.bote.ganador, Idioma.num(detalleBote.bote.premio)]) : ""
+                width: contenidoDetalle.width
+                wrapMode: Text.Wrap
+                visible: text !== ""
+                text: detalleBote.ganadores.length > 1
+                      ? Idioma.tf("bote_empate", [Idioma.lista(detalleBote.ganadores.map((x) => x.nombre)), Idioma.num(mesa.premioComun(detalleBote.ganadores))])
+                      : detalleBote.ganadores.length === 1
+                      ? Idioma.tf("bote_gana", [detalleBote.ganadores[0].nombre, Idioma.num(detalleBote.ganadores[0].premio)]) : ""
                 color: Tema.colorOroTexto
                 font.pixelSize: 14 * mesa.u
                 font.bold: true

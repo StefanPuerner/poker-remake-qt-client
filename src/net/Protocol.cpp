@@ -172,6 +172,30 @@ const char* msgTypeStr(MsgType t) {
       return "ADMIN_TEMPORADA";
     case MsgType::ADMIN_CODIGO_RECUPERACION:
       return "ADMIN_CODIGO_RECUPERACION";
+    case MsgType::QUITAR_AMIGO:
+      return "QUITAR_AMIGO";
+    case MsgType::BLOQUEAR:
+      return "BLOQUEAR";
+    case MsgType::DESBLOQUEAR:
+      return "DESBLOQUEAR";
+    case MsgType::LISTAR_BLOQUEADOS:
+      return "LISTAR_BLOQUEADOS";
+    case MsgType::DENUNCIAR:
+      return "DENUNCIAR";
+    case MsgType::MARCAR_AVISO_VISTO:
+      return "MARCAR_AVISO_VISTO";
+    case MsgType::BORRAR_CUENTA:
+      return "BORRAR_CUENTA";
+    case MsgType::ADMIN_DENUNCIAS:
+      return "ADMIN_DENUNCIAS";
+    case MsgType::ADMIN_DENUNCIA_CONTENIDO:
+      return "ADMIN_DENUNCIA_CONTENIDO";
+    case MsgType::ADMIN_RESOLVER_DENUNCIA:
+      return "ADMIN_RESOLVER_DENUNCIA";
+    case MsgType::ADMIN_SERVIDOR:
+      return "ADMIN_SERVIDOR";
+    case MsgType::ADMIN_SUSPENDER:
+      return "ADMIN_SUSPENDER";
     case MsgType::SUBIR_FOTO_PERFIL:
       return "SUBIR_FOTO_PERFIL";
     case MsgType::CONSULTAR_FOTO_PERFIL:
@@ -265,6 +289,18 @@ MsgType strToMsgType(const std::string& s) {
   if (s == "RECLAMAR_RETO_TEMPORADA") return MsgType::RECLAMAR_RETO_TEMPORADA;
   if (s == "ADMIN_TEMPORADA") return MsgType::ADMIN_TEMPORADA;
   if (s == "ADMIN_CODIGO_RECUPERACION") return MsgType::ADMIN_CODIGO_RECUPERACION;
+  if (s == "QUITAR_AMIGO") return MsgType::QUITAR_AMIGO;
+  if (s == "BLOQUEAR") return MsgType::BLOQUEAR;
+  if (s == "DESBLOQUEAR") return MsgType::DESBLOQUEAR;
+  if (s == "LISTAR_BLOQUEADOS") return MsgType::LISTAR_BLOQUEADOS;
+  if (s == "DENUNCIAR") return MsgType::DENUNCIAR;
+  if (s == "MARCAR_AVISO_VISTO") return MsgType::MARCAR_AVISO_VISTO;
+  if (s == "BORRAR_CUENTA") return MsgType::BORRAR_CUENTA;
+  if (s == "ADMIN_DENUNCIAS") return MsgType::ADMIN_DENUNCIAS;
+  if (s == "ADMIN_DENUNCIA_CONTENIDO") return MsgType::ADMIN_DENUNCIA_CONTENIDO;
+  if (s == "ADMIN_RESOLVER_DENUNCIA") return MsgType::ADMIN_RESOLVER_DENUNCIA;
+  if (s == "ADMIN_SERVIDOR") return MsgType::ADMIN_SERVIDOR;
+  if (s == "ADMIN_SUSPENDER") return MsgType::ADMIN_SUSPENDER;
   if (s == "SUBIR_FOTO_PERFIL") return MsgType::SUBIR_FOTO_PERFIL;
   if (s == "CONSULTAR_FOTO_PERFIL") return MsgType::CONSULTAR_FOTO_PERFIL;
   if (s == "FOTO_PERFIL_ACTUAL") return MsgType::FOTO_PERFIL_ACTUAL;

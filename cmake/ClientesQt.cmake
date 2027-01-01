@@ -297,7 +297,15 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             src/client-qt/qml/CodigoRecuperacion.qml
             src/client-qt/qml/PantallaSinCuenta.qml
             src/client-qt/qml/PantallaVacia.qml
-            src/client-qt/qml/PopupConfirmarAbandono.qml
+            src/client-qt/qml/PopupConfirmar.qml
+            src/client-qt/qml/PopupDenuncia.qml
+            src/client-qt/qml/SelectorMotivo.qml
+            src/client-qt/qml/MenuOpciones.qml
+            src/client-qt/qml/BotonPersona.qml
+            src/client-qt/qml/BandejaDenuncias.qml
+            src/client-qt/qml/BandejaServidor.qml
+            src/client-qt/qml/BandejaSuspendidas.qml
+            src/client-qt/qml/FilaBandeja.qml
             src/client-qt/qml/PopupDatosCuenta.qml
             src/client-qt/qml/PopupRoyal.qml
             src/client-qt/qml/Portada.qml
@@ -491,6 +499,15 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             "${CMAKE_CURRENT_BINARY_DIR}/.rcc/qmlcache/PokerClientQt_qmlcache_loader.cpp"
             PROPERTIES COMPILE_OPTIONS -Wno-variadic-macro-arguments-omitted)
     endif()
+    # El C++ generado de Idioma.qml es una tabla de textos enorme en una sola
+    # función, y GCC con -O2 tarda 11 minutos en ella (medido el 2027-01-01; el
+    # build de Linux de los releases usa GCC). Sin optimizar son 10 s, y no hay
+    # nada que acelerar en una tabla. Clang y MSVC no lo necesitan.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        set_source_files_properties(
+            "${CMAKE_CURRENT_BINARY_DIR}/.rcc/qmlcache/PokerClientQt_src_client-qt_qml_Idioma_qml.cpp"
+            PROPERTIES COMPILE_OPTIONS -O0)
+    endif()
     target_compile_definitions(PokerClientQt PRIVATE POKER_APP_VERSION="${POKER_APP_VERSION_STRING}"
                                                  POKER_TORNEOS=$<BOOL:${POKER_TORNEOS}>
                                                  POKER_WEB_CON_HILOS=$<BOOL:${POKER_WEB_HILOS}>)
@@ -675,7 +692,11 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             src/client-qt/qml-mobile/PanelPartida.qml
             src/client-qt/qml-mobile/EntradaCantidad.qml
             src/client-qt/qml-mobile/IndicadorFino.qml
-            src/client-qt/qml-mobile/PopupConfirmarAbandono.qml
+            src/client-qt/qml-mobile/PopupConfirmar.qml
+            src/client-qt/qml-mobile/PopupDenuncia.qml
+            src/client-qt/qml-mobile/SelectorMotivo.qml
+            src/client-qt/qml-mobile/MenuOpciones.qml
+            src/client-qt/qml-mobile/BotonPersona.qml
             src/client-qt/qml-mobile/ChuletaFlotante.qml
             src/client-qt/qml-mobile/Portada.qml
             src/client-qt/qml-mobile/PanelExtension.qml

@@ -20,6 +20,8 @@ PopupRoyal {
 
     property int accountId: -1
     property string username: ""
+    signal accionPersona(string accion, int accountId, string username)
+    function abrirOpciones() { opciones.abrir(); }
     // Se mantiene al día desde reconstruirModeloAmigosConChat() (Main.qml),
     // no solo en el instante de abrir -- mismo criterio que escritorio, así
     // la cabecera no se queda con un estado de presencia congelado
@@ -77,6 +79,11 @@ PopupRoyal {
             width: popup.availableWidth
             texto: popup.username
             onCerrar: popup.close()
+            BotonPersona {
+                id: opciones
+                esAmigo: true
+                onElegida: (accion) => popup.accionPersona(accion, popup.accountId, popup.username)
+            }
         }
         Text {
             id: estadoAmigo

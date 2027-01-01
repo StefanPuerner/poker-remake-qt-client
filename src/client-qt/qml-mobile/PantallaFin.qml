@@ -8,6 +8,7 @@ import QtQuick.Controls
 Item {
     id: fin
     property bool guardada: false
+    property string notaGuardada: ""    ///< Por qué se guardó, si no fue el anfitrión.
     property string ganador: ""
     property var datosGanador: ({})     ///< cosméticos con los que jugaba
     property int fichas: 0
@@ -102,7 +103,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 bottomPadding: 10 * Tema.escala
-                text: Idioma.t(fin.guardada ? "texto_host_puede_continuar" : fin.porLimite ? "texto_fin_por_limite" : "texto_fin_por_eliminacion")
+                text: fin.guardada && fin.notaGuardada !== "" ? fin.notaGuardada : Idioma.t(fin.guardada ? "texto_host_puede_continuar" : fin.porLimite ? "texto_fin_por_limite" : "texto_fin_por_eliminacion")
                 color: Tema.colorTextoTenue
                 font.pixelSize: 15 * Tema.escala
                 font.family: Tema.fuenteElegante

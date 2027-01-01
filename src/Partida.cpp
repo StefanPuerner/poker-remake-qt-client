@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <utility>
@@ -15,6 +16,22 @@
 #include "../include/PathUtils.hpp"
 #include "../include/ReglasRaise.hpp"
 #include "../include/Persona.hpp"
+
+namespace {
+
+/// Los números de sala empiezan de cero en cada arranque del servidor: el mismo día y con la misma
+/// gente, el nombre puede ser ya el de otra partida guardada.
+std::string sinPisar(const std::string& ruta) {
+  const std::filesystem::path original(ruta);
+  std::filesystem::path libre = original;
+  for (int n = 2; std::filesystem::exists(libre); ++n) {
+    libre = original;
+    libre.replace_filename(original.stem().string() + "_" + std::to_string(n) + original.extension().string());
+  }
+  return libre.string();
+}
+
+}  // namespace
 
 Partida::Partida(const std::vector<std::string>& nombresHumanos, int numBots,
                  int saldoInicial, int manosObjetivo, int valorCiegaGrande,
@@ -286,7 +303,7 @@ void Partida::iniciarPartida() {
         // (onPedirNombreArchivo() no sabe nada de salas, no hace falta tocarlo).
         std::string prefijoSala = salaId_.empty() ? "" : salaId_ + "_";
         nombreArchivo =
-            dirDatos() + prefijoSala + observer_->onPedirNombreArchivo();
+            sinPisar(dirDatos() + prefijoSala + observer_->onPedirNombreArchivo());
       } else {
         // usamos la ruta existente para SOBREESCRIBIRLO
         nombreArchivo = archivoOrigen_;

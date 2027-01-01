@@ -1,16 +1,20 @@
 // PantallaAmigos.qml — tus amigos (tocar abre el chat; tocar el avatar, su perfil),
-// añadir gente (buscar por nombre o de tus últimas mesas) y las solicitudes.
+// añadir gente (buscar por nombre o de tus últimas mesas), las solicitudes y, si has
+// bloqueado a alguien, la lista de bloqueados.
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
 Item {
     id: pagina
-    property int pestana: 0         ///< 0 amigos, 1 añadir, 2 solicitudes
+    property int pestana: 0         ///< 0 amigos, 1 añadir, 2 solicitudes, 3 bloqueados
     property var amigos
     property var encontrados
     property var recientes
     property var solicitudes
+    property var bloqueados
+    readonly property bool hayBloqueados: !!bloqueados && bloqueados.count > 0
+    onHayBloqueadosChanged: if (!hayBloqueados && pestana === 3) pestanaElegida(0)
     property int pendientes: 0
     property string mensaje: ""
     property string buscado: ""
@@ -20,6 +24,7 @@ Item {
     signal buscar(string texto)
     signal pedirAmistad(string username)
     signal responder(int solicitudId, bool aceptar)
+    signal desbloquear(int accountId, string username)
     signal atras()
     signal abrirAjustes()
     onVisibleChanged: if (visible) buscado = ""
@@ -34,9 +39,9 @@ Item {
         onAtras: pagina.atras()
         onAbrirAjustes: pagina.abrirAjustes()
         SelectorSegmentado {
-            width: Math.min(430 * Tema.escala, pagina.width * 0.52)
+            width: Math.min((pagina.hayBloqueados ? 560 : 430) * Tema.escala, pagina.width * (pagina.hayBloqueados ? 0.62 : 0.52))
             anchors.verticalCenter: parent.verticalCenter
-            opciones: [Idioma.t("tab_amigos"), Idioma.t("amigos_anadir"), Idioma.t("tab_solicitudes")]
+            opciones: [Idioma.t("tab_amigos"), Idioma.t("amigos_anadir"), Idioma.t("tab_solicitudes")].concat(pagina.hayBloqueados ? [Idioma.t("tab_bloqueados")] : [])
             avisos: [false, false, pagina.pendientes > 0]
             seleccionado: pagina.pestana
             onElegido: (indice) => pagina.pestanaElegida(indice)
@@ -330,5 +335,45 @@ Item {
         anchors.centerIn: hueco
         palo: "D"
         texto: Idioma.t("vacio_solicitudes")
+    }
+
+    // ── Bloqueados ───────────────────────────────────────────────────────
+    Text {
+        id: notaBloqueados
+        visible: pagina.pestana === 3
+        anchors.top: hueco.top
+        anchors.left: listaBloqueados.left
+        anchors.right: listaBloqueados.right
+        wrapMode: Text.WordWrap
+        text: Idioma.t("bloqueados_nota")
+        color: Tema.colorTextoTenue
+        font.pixelSize: 15 * Tema.escala
+        font.family: Tema.fuenteElegante
+    }
+    ListView {
+        id: listaBloqueados
+        visible: pagina.pestana === 3
+        anchors.top: notaBloqueados.bottom
+        anchors.topMargin: 9 * Tema.escala
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: hueco.horizontalCenter
+        width: Math.min(hueco.width, 760 * Tema.escala)
+        clip: true
+        spacing: 7 * Tema.escala
+        bottomMargin: 12 * Tema.escala
+        model: pagina.bloqueados
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: IndicadorFino {}
+        delegate: FilaPersona {
+            id: bloqueado
+            required property var model
+            accountId: model.accountId
+            username: model.username
+            BotonContorno {
+                implicitHeight: 44 * Tema.escala
+                text: Idioma.t("persona_desbloquear")
+                onClicked: pagina.desbloquear(bloqueado.model.accountId, bloqueado.model.username)
+            }
+        }
     }
 }

@@ -44,6 +44,10 @@ QtObject {
         if (!entrada) return clave;
         return entrada[idioma.actual] || entrada.es || clave;
     }
+    /// Segundos desde 1970 -> "6 ene 2027, 14:00".
+    function fechaHora(segundos) {
+        return new Date(Number(segundos) * 1000).toLocaleString(Qt.locale(idioma.actual), "d MMM yyyy, HH:mm");
+    }
     // Cantidades con separador de miles: "1.240" (es, de) o "1,240" (en). Siempre
     // con esto en fichas y Tréboles: "12400" de un vistazo se confunde con "1240".
     function num(n) {
@@ -65,6 +69,12 @@ QtObject {
             s = s.replace("{" + i + "}", valores[i]);
         }
         return s;
+    }
+
+    // "Ana", "Ana y Luis", "Ana, Luis y Eva".
+    function lista(nombres) {
+        if (nombres.length < 2) return nombres.join("");
+        return tf("lista_union", [nombres.slice(0, -1).join(", "), nombres[nombres.length - 1]]);
     }
 
     // Qué está haciendo un amigo (ver NetworkClient::listarAmigos()). Un estado que no se
@@ -177,6 +187,12 @@ QtObject {
         "mesa_bote": { es: "Bote {0}", en: "Pot {0}", de: "Pot {0}" },
         "mesa_mano_de": { es: "Mano {0} de {1}", en: "Hand {0} of {1}", de: "Hand {0} von {1}" },
         "mesa_mano": { es: "Mano {0}", en: "Hand {0}", de: "Hand {0}" },
+        "mesa_se_guarda": { es: "Se guarda en {0} min", en: "Saves in {0} min", de: "Sichert in {0} Min." },
+        "mesa_se_guarda_ya": { es: "Se guarda tras esta mano", en: "Saves after this hand", de: "Sichert nach dieser Hand" },
+        "salas_actualizando": { es: "Estamos actualizando el servidor. Las mesas vuelven en unos minutos.", en: "We're updating the server. Tables will be back in a few minutes.", de: "Wir aktualisieren den Server. Die Tische sind in ein paar Minuten zurück." },
+        "salas_mientras_bots": { es: "Jugar contra bots", en: "Play against bots", de: "Gegen Bots spielen" },
+        "fin_por_reinicio": { es: "El servidor se está actualizando. En un par de minutos podréis seguir donde lo habéis dejado: la partida os espera en «Guardadas».", en: "The server is being updated. In a couple of minutes you can pick up where you left off: the game is waiting for you under “Saved”.", de: "Der Server wird aktualisiert. In ein paar Minuten könnt ihr weitermachen: Die Partie wartet unter „Gespeichert“." },
+        "fin_por_reinicio_invitado": { es: "El servidor se está actualizando. Vuelve en un par de minutos.", en: "The server is being updated. Come back in a couple of minutes.", de: "Der Server wird aktualisiert. Komm in ein paar Minuten wieder." },
         "mesa_ciegas": { es: "Ciegas {0}/{1}", en: "Blinds {0}/{1}", de: "Blinds {0}/{1}" },
         "accion_igualar": { es: "Igualar {0}", en: "Call {0}", de: "Mitgehen {0}" },
         "accion_subir_a": { es: "Subir a {0}", en: "Raise to {0}", de: "Erhöhen auf {0}" },
@@ -972,7 +988,7 @@ QtObject {
             de: "Rahmen/Erfolg/Objekt gewähren (Admin)"
         },
         "placeholder_username_destino": {
-            es: "Username destino", en: "Target username", de: "Ziel-Benutzername"
+            es: "Nombre del jugador", en: "Player name", de: "Name des Spielers"
         },
         "placeholder_codigo_logro_objeto": {
             es: "Código (marco, logro u objeto de tienda)",
@@ -1193,6 +1209,11 @@ QtObject {
         "banda_allin": { es: "¡ALL-IN!   {0}", en: "ALL-IN!   {0}", de: "ALL-IN!   {0}" },
         "banda_ganas": { es: "¡GANAS!   +{0}", en: "YOU WIN!   +{0}", de: "DU GEWINNST!   +{0}" },
         "banda_gana_otro": { es: "{0} gana   +{1}", en: "{0} wins   +{1}", de: "{0} gewinnt   +{1}" },
+        "banda_empatas": { es: "¡EMPATE con {0}!   +{1}", en: "TIE with {0}!   +{1}", de: "GLEICHSTAND mit {0}!   +{1}" },
+        "banda_empatas_varios": { es: "¡EMPATE entre {0}!   +{1}", en: "{0}-WAY TIE!   +{1}", de: "GLEICHSTAND zu {0}!   +{1}" },
+        "banda_empate": { es: "EMPATE: {0}   +{1} cada uno", en: "TIE: {0}   +{1} each", de: "GLEICHSTAND: {0}   je +{1}" },
+        "banda_empate_varios": { es: "EMPATE entre {0}   +{1} cada uno", en: "{0}-WAY TIE   +{1} each", de: "GLEICHSTAND zu {0}   je +{1}" },
+        "lista_union": { es: "{0} y {1}", en: "{0} and {1}", de: "{0} und {1}" },
         "banda_eliminado": { es: "{0} eliminado", en: "{0} eliminated", de: "{0} ausgeschieden" },
         "bote_etiqueta_principal": { es: "Principal {0}", en: "Main {0}", de: "Haupt {0}" },
         "bote_etiqueta_side": { es: "Side {0} {1}", en: "Side {0} {1}", de: "Side {0} {1}" },
@@ -1200,6 +1221,7 @@ QtObject {
         "bote_detalle_side": { es: "Side pot {0}  ·  {1}", en: "Side pot {0}  ·  {1}", de: "Side Pot {0}  ·  {1}" },
         "bote_puso": { es: "puso {0}", en: "put in {0}", de: "setzte {0}" },
         "bote_gana": { es: "Gana {0}  (+{1})", en: "{0} wins  (+{1})", de: "{0} gewinnt  (+{1})" },
+        "bote_empate": { es: "Empate: {0}  (+{1} cada uno)", en: "Tie: {0}  (+{1} each)", de: "Gleichstand: {0}  (je +{1})" },
         "ajustes_sonidos_titulo": { es: "SONIDOS", en: "SOUNDS", de: "TÖNE" },
         "ajustes_sonidos_activar": { es: "Activar sonidos", en: "Enable sounds", de: "Töne aktivieren" },
         "boton_ajustes_sonido": { es: "Ajustes de sonido", en: "Sound settings", de: "Toneinstellungen" },
@@ -1255,6 +1277,102 @@ QtObject {
             es: "Reconectando… · ", en: "Reconnecting… · ", de: "Verbindung wird wiederhergestellt… · "
         },
         "boton_salir_sesion": { es: "Salir", en: "Exit", de: "Verlassen" },
+        // Convivencia: opciones sobre alguien, bloqueados, denuncias y borrar la cuenta.
+        "persona_opciones": { es: "Opciones", en: "Options", de: "Optionen" },
+        "persona_quitar": { es: "Quitar de amigos", en: "Remove friend", de: "Freund entfernen" },
+        "persona_bloquear": { es: "Bloquear", en: "Block", de: "Blockieren" },
+        "persona_desbloquear": { es: "Desbloquear", en: "Unblock", de: "Freigeben" },
+        "persona_denunciar": { es: "Denunciar", en: "Report", de: "Melden" },
+        "persona_bloqueada_hecho": { es: "Has bloqueado a {0}.", en: "You blocked {0}.", de: "Du hast {0} blockiert." },
+        "tab_bloqueados": { es: "Bloqueados", en: "Blocked", de: "Blockiert" },
+        "bloqueados_nota": { es: "No pueden escribirte, invitarte ni pedirte amistad. No se les avisa.", en: "They can't message you, invite you or send friend requests. They aren't told.", de: "Sie können dir nicht schreiben, dich nicht einladen und keine Anfragen schicken. Sie erfahren es nicht." },
+        "bloquear_titulo": { es: "¿Bloquear a {0}?", en: "Block {0}?", de: "{0} blockieren?" },
+        "bloquear_texto": { es: "No podrá escribirte, invitarte ni pedirte amistad, y no verás lo que diga en la mesa. No se le avisa, y puedes desbloquear a esta persona cuando quieras en Amigos.", en: "They won't be able to message you, invite you or send friend requests, and you won't see what they say at the table. They aren't told, and you can unblock them any time in Friends.", de: "Die Person kann dir nicht schreiben, dich nicht einladen und keine Anfrage schicken, und du siehst nicht, was sie am Tisch sagt. Sie erfährt es nicht; unter Freunde kannst du es jederzeit aufheben." },
+        "bloquear_amigo": { es: "Dejaréis de ser amigos.", en: "You will no longer be friends.", de: "Ihr seid dann keine Freunde mehr." },
+        "quitar_titulo": { es: "¿Quitar a {0} de tus amigos?", en: "Remove {0} from your friends?", de: "{0} aus deinen Freunden entfernen?" },
+        "quitar_texto": { es: "Se borrará también vuestra conversación. Podéis volver a haceros amigos.", en: "Your conversation will be deleted too. You can become friends again.", de: "Eure Unterhaltung wird ebenfalls gelöscht. Ihr könnt wieder Freunde werden." },
+        "quitar_boton": { es: "Quitar", en: "Remove", de: "Entfernen" },
+        "denuncia_titulo": { es: "Denunciar a {0}", en: "Report {0}", de: "{0} melden" },
+        "denuncia_foto": { es: "Su foto", en: "Their photo", de: "Foto" },
+        "denuncia_nombre": { es: "Su nombre", en: "Their name", de: "Name" },
+        "denuncia_mensajes": { es: "Sus mensajes", en: "Their messages", de: "Nachrichten" },
+        "motivo_insultos": { es: "Insultos o acoso", en: "Insults or harassment", de: "Beleidigung oder Belästigung" },
+        "motivo_sexual": { es: "Contenido sexual", en: "Sexual content", de: "Sexueller Inhalt" },
+        "motivo_odio": { es: "Odio o violencia", en: "Hate or violence", de: "Hass oder Gewalt" },
+        "motivo_suplantar": { es: "Se hace pasar por otra persona", en: "Pretends to be someone else", de: "Gibt sich als jemand anderes aus" },
+        "motivo_otro": { es: "Otra cosa", en: "Something else", de: "Etwas anderes" },
+        "denuncia_nota": { es: "Algo que añadir (opcional)", en: "Anything to add (optional)", de: "Noch etwas (optional)" },
+        "denuncia_bloquear": { es: "Bloquear también a {0}", en: "Also block {0}", de: "{0} auch blockieren" },
+        "denuncia_enviar": { es: "Enviar denuncia", en: "Send report", de: "Meldung senden" },
+        "denuncia_gracias": { es: "Gracias, la revisaremos. No se le dirá quién la ha enviado.", en: "Thanks, we'll review it. They won't be told who sent it.", de: "Danke, wir prüfen das. Die Person erfährt nicht, von wem die Meldung kommt." },
+        "boton_entendido": { es: "Entendido", en: "Got it", de: "Verstanden" },
+        "acceso_borrar": { es: "Borrar", en: "Delete", de: "Löschen" },
+        "acceso_nota_borrar": { es: "Se borra todo: nivel, Tréboles, objetos, fotos, amigos y mensajes. No se puede recuperar.", en: "Everything is deleted: level, Clovers, items, photos, friends and messages. It can't be recovered.", de: "Alles wird gelöscht: Level, Kleeblätter, Gegenstände, Fotos, Freunde und Nachrichten. Es lässt sich nicht wiederherstellen." },
+        "boton_borrar_cuenta": { es: "Borrar mi cuenta", en: "Delete my account", de: "Mein Konto löschen" },
+        "borrar_titulo": { es: "¿Borrar tu cuenta para siempre?", en: "Delete your account forever?", de: "Konto für immer löschen?" },
+        "borrar_texto": { es: "Perderás todo lo conseguido y tu nombre quedará libre para cualquiera.", en: "You will lose everything you've earned, and anyone can take your name.", de: "Du verlierst alles Erreichte, und dein Name wird für andere frei." },
+        "borrar_boton": { es: "Borrar para siempre", en: "Delete forever", de: "Für immer löschen" },
+        "sancion_suspendida": { es: "Cuenta suspendida hasta el {0}. Motivo: {1}. Mientras tanto puedes jugar sin conexión.", en: "Account suspended until {0}. Reason: {1}. Meanwhile you can play offline.", de: "Konto gesperrt bis {0}. Grund: {1}. Offline kannst du weiterspielen." },
+        "sancion_siempre": { es: "Cuenta suspendida para siempre. Motivo: {0}. Puedes seguir jugando sin conexión.", en: "Account suspended permanently. Reason: {0}. You can still play offline.", de: "Konto dauerhaft gesperrt. Grund: {0}. Offline kannst du weiterspielen." },
+        "moderacion_titulo": { es: "Aviso sobre tu cuenta", en: "About your account", de: "Hinweis zu deinem Konto" },
+        "moderacion_aviso": { es: "Hemos revisado una denuncia sobre ti y tenía razón. Si se repite, suspenderemos tu cuenta.", en: "We reviewed a report about you and it was right. If it happens again, we'll suspend your account.", de: "Wir haben eine Meldung über dich geprüft, sie war berechtigt. Beim nächsten Mal sperren wir dein Konto." },
+        "moderacion_foto": { es: "Hemos quitado tu foto. Puedes poner otra, pero si se repite suspenderemos tu cuenta.", en: "We removed your photo. You can set another one, but if it happens again we'll suspend your account.", de: "Wir haben dein Foto entfernt. Du kannst ein anderes wählen; beim nächsten Mal sperren wir dein Konto." },
+        "moderacion_nombre": { es: "Hemos cambiado tu nombre: ahora es {0}. Puedes elegir otro en Cuenta.", en: "We changed your name: it's now {0}. You can choose another one in Account.", de: "Wir haben deinen Namen geändert: Er ist jetzt {0}. Unter Konto kannst du einen anderen wählen." },
+        "moderacion_motivo": { es: "Motivo: {0}.", en: "Reason: {0}.", de: "Grund: {0}." },
+        "error_no_hecho": { es: "No se ha podido hacer", en: "That didn't work", de: "Das hat nicht geklappt" },
+        "error_denuncia": { es: "No se ha podido enviar la denuncia.", en: "The report couldn't be sent.", de: "Die Meldung konnte nicht gesendet werden." },
+        "error_denuncia_limite": { es: "Has enviado muchas denuncias hoy. Prueba mañana.", en: "You've sent a lot of reports today. Try again tomorrow.", de: "Du hast heute viele Meldungen gesendet. Versuch es morgen wieder." },
+        "error_denuncia_sin_foto": { es: "No tiene ninguna foto puesta.", en: "They don't have a photo.", de: "Die Person hat kein Foto." },
+        "error_denuncia_no_existe": { es: "Esa denuncia ya está resuelta.", en: "That report is already resolved.", de: "Diese Meldung ist schon erledigt." },
+        "error_admin_a_admin": { es: "No se puede suspender a quien administra.", en: "Administrators can't be suspended.", de: "Administratoren können nicht gesperrt werden." },
+        "error_borrar_en_partida": { es: "Estás en una partida: termínala o sal de ella antes.", en: "You're in a game: finish or leave it first.", de: "Du bist in einer Partie: Beende oder verlasse sie zuerst." },
+        "error_nombre_no_permitido": { es: "Ese nombre no se puede usar. Prueba con otro.", en: "That name isn't allowed. Try another one.", de: "Dieser Name ist nicht erlaubt. Versuch einen anderen." },
+        // Bandeja de denuncias (solo administradores, PC).
+        "admin_herramientas": { es: "Herramientas", en: "Tools", de: "Werkzeuge" },
+        "admin_denuncias": { es: "Denuncias", en: "Reports", de: "Meldungen" },
+        "admin_sin_denuncias": { es: "Nada por revisar.", en: "Nothing to review.", de: "Nichts zu prüfen." },
+        "admin_denuncia_de": { es: "Denunciado por {0} · {1}", en: "Reported by {0} · {1}", de: "Gemeldet von {0} · {1}" },
+        "admin_denuncia_antes": { es: "Sanciones anteriores: {0}", en: "Previous sanctions: {0}", de: "Frühere Maßnahmen: {0}" },
+        "admin_descartar": { es: "Descartar", en: "Dismiss", de: "Verwerfen" },
+        "admin_avisar": { es: "Avisar", en: "Warn", de: "Verwarnen" },
+        "admin_quitar_foto": { es: "Quitar la foto", en: "Remove photo", de: "Foto entfernen" },
+        "admin_cambiar_nombre": { es: "Cambiar su nombre", en: "Rename them", de: "Umbenennen" },
+        "admin_suspender": { es: "Suspender", en: "Suspend", de: "Sperren" },
+        "admin_1_dia": { es: "1 día", en: "1 day", de: "1 Tag" },
+        "admin_7_dias": { es: "7 días", en: "7 days", de: "7 Tage" },
+        "admin_30_dias": { es: "30 días", en: "30 days", de: "30 Tage" },
+        "admin_siempre": { es: "Siempre", en: "Forever", de: "Für immer" },
+        "admin_dicho_chat": { es: "A quien denuncia", en: "To whoever reported", de: "An die meldende Person" },
+        "admin_dicho_mesa": { es: "En una mesa", en: "At a table", de: "An einem Tisch" },
+        "admin_dicho_nada": { es: "No queda ningún mensaje guardado.", en: "No messages are left.", de: "Es sind keine Nachrichten gespeichert." },
+        "admin_servidor_pestana": { es: "Servidor", en: "Server", de: "Server" },
+        "admin_mesa_detalle": { es: "{0} jugando · mano {1} de {2}", en: "{0} playing · hand {1} of {2}", de: "{0} spielen · Hand {1} von {2}" },
+        "admin_mesa_espera": { es: "{0} esperando a empezar", en: "{0} waiting to start", de: "{0} warten auf den Start" },
+        "admin_sin_mesas": { es: "Ahora mismo no juega nadie.", en: "Nobody is playing right now.", de: "Gerade spielt niemand." },
+        "admin_reinicio": { es: "Reiniciar el servidor", en: "Restart the server", de: "Server neu starten" },
+        "admin_reinicio_desde": { es: "En marcha desde el {0}.", en: "Running since {0}.", de: "In Betrieb seit {0}." },
+        "admin_reinicio_que_pasa": { es: "No se abren mesas nuevas y las que están jugando terminan tranquilas. Si alguna no ha acabado a la hora límite, se guarda al terminar la mano y podrán seguirla después.", en: "No new tables open and the ones playing finish in peace. Any table still going at the time limit is saved when its hand ends, and can be continued later.", de: "Es öffnen keine neuen Tische, und die laufenden spielen in Ruhe zu Ende. Wer beim Zeitlimit noch spielt, wird nach der Hand gespeichert und kann später weiterspielen." },
+        "admin_reinicio_marcha": { es: "Esperando a que acaben", en: "Waiting for them to finish", de: "Warten, bis alle fertig sind" },
+        "admin_reinicio_quedan": { es: "Mesas jugando: {0}", en: "Tables playing: {0}", de: "Spielende Tische: {0}" },
+        "admin_reinicio_limite": { es: "Como muy tarde a las {0} ({1} min)", en: "At {0} at the latest ({1} min)", de: "Spätestens um {0} ({1} Min.)" },
+        "admin_reinicio_guardando": { es: "Cada una se guarda al acabar su mano.", en: "Each one is saved when its hand ends.", de: "Jeder wird nach seiner Hand gespeichert." },
+        "admin_reiniciando": { es: "Reiniciando", en: "Restarting", de: "Neustart läuft" },
+        "admin_reiniciando_detalle": { es: "Vuelve en unos segundos.", en: "It'll be back in a few seconds.", de: "In ein paar Sekunden wieder da." },
+        "admin_reinicio_esperar": { es: "Esperar como mucho", en: "Wait at most", de: "Höchstens warten" },
+        "minutos": { es: "{0} min", en: "{0} min", de: "{0} Min." },
+        "admin_reiniciar_al_acabar": { es: "Reiniciar cuando acaben", en: "Restart when they finish", de: "Neu starten, wenn alle fertig sind" },
+        "admin_reiniciar": { es: "Reiniciar", en: "Restart", de: "Neu starten" },
+        "admin_reinicio_cancelar": { es: "Dejarlo estar", en: "Call it off", de: "Abbrechen" },
+        "admin_reinicio_ya": { es: "Guardar y reiniciar ya", en: "Save and restart now", de: "Speichern und jetzt neu starten" },
+        "admin_suspendidas": { es: "Suspendidas", en: "Suspended", de: "Gesperrt" },
+        "admin_suspender_alguien": { es: "Suspender a alguien", en: "Suspend someone", de: "Jemanden sperren" },
+        "admin_suspender_por_nombre": { es: "Por su nombre, sin denuncia", en: "By name, without a report", de: "Per Name, ohne Meldung" },
+        "admin_suspendida_hasta": { es: "Suspendida hasta el {0}", en: "Suspended until {0}", de: "Gesperrt bis {0}" },
+        "admin_suspendida_siempre": { es: "Suspendida para siempre", en: "Suspended permanently", de: "Dauerhaft gesperrt" },
+        "admin_suspendida_desde": { es: "Desde el {0}", en: "Since {0}", de: "Seit {0}" },
+        "admin_nuevo_plazo": { es: "Otro plazo, a contar desde hoy", en: "New length, starting today", de: "Neue Dauer, ab heute" },
+        "admin_cambiar_plazo": { es: "Cambiar plazo", en: "Change length", de: "Dauer ändern" },
+        "admin_levantar": { es: "Levantar la suspensión", en: "Lift the suspension", de: "Sperre aufheben" },
         // PopupPerfilJugador.qml
         "portada_cargando": { es: "Cargando…", en: "Loading…", de: "Wird geladen…" },
         "texto_cargando_perfil": { es: "Cargando perfil...", en: "Loading profile...", de: "Profil wird geladen..." },

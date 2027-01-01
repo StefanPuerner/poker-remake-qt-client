@@ -76,12 +76,12 @@ PopupRoyal {
 
     onOpened: {
         if (!soloNumerico) campoTexto.forceActiveFocus();
-        EstadoOverlays.popupActivo = campoEmergente;
+        EstadoOverlays.abrir(campoEmergente);
     }
     onClosed: {
         if (!_confirmando) cancelado();
         _confirmando = false;
-        
+        EstadoOverlays.cerrar(campoEmergente);
     }
 
 

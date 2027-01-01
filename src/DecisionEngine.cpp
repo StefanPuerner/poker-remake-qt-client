@@ -845,7 +845,7 @@ Accion decidirPreflop(const GameState& st, double ph, int saldo, const ContextoB
     ancho = std::clamp(ancho * rg.apertura * car.apertura, 0.02, 0.95);
 
     if (pilaBB <= 9.0 && aPagar > 0) {
-      if (empujar(0.0)) return accion(TipoAccion::ALL_IN, saldo);
+      if (empujar(0.0)) return subirExtra(st, saldo, aPagar, saldo);  // hasta donde deje la regla
       return N == 2 && ph > 0.15 ? igualar(aPagar, saldo) : accion(TipoAccion::FOLD);
     }
     if (dentro(ancho) && !(ph > 0.96 && unif() < car.lento * 0.5)) {
@@ -881,7 +881,7 @@ Accion decidirPreflop(const GameState& st, double ph, int saldo, const ContextoB
   }
 
   if (aPagar < saldo && pilaBB <= 12.0) {
-    if (empujar(std::max(0.0, evIgualar))) return accion(TipoAccion::ALL_IN, saldo);
+    if (empujar(std::max(0.0, evIgualar))) return subirExtra(st, saldo, aPagar, saldo);
   } else if (aPagar < saldo && ctx.numRaisesMiosEnRonda < 2) {
     const bool yaResubida = st.raisesRivalesEstaMano >= 2;
     double ancho = std::clamp(anchoRival * rg.k3bet * car.apertura, 0.015, 0.12);

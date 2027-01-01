@@ -9,5 +9,9 @@ pragma Singleton
 import QtQuick
 
 QtObject {
-    property var popupActivo: null
+    /// Las abiertas, la de encima al final: una puede abrirse desde otra.
+    property var _pila: []
+    readonly property var popupActivo: _pila.length > 0 ? _pila[_pila.length - 1] : null
+    function abrir(popup) { _pila = _pila.filter(p => p !== popup).concat([popup]); }
+    function cerrar(popup) { _pila = _pila.filter(p => p !== popup); }
 }

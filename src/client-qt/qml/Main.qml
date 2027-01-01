@@ -632,6 +632,10 @@ ApplicationWindow {
            palo: function() { popupPalo.abrir("tapete_palo", "Palo gigante", "S"); },
            fichas: function() { popupColorFicha.abrir("fichas_orbitando", "Fichas orbitando", ""); },
            tapete: function() { popupTapete.abrir("tapete", "tapete_palos", "Palos", "", false); },
+           opciones: function() { popupPerfilJugador.abrirOpciones(); }, chat: function() { popupChatDirecto.abrir(2, "Marta", "CONECTADO"); },
+           opcionesChat: function() { popupChatDirecto.abrirOpciones(); }, borrar: function() { popupDatosCuenta.open(); popupDatosCuenta.verBorrar(); },
+           denuncia: function() { accionPersona("denunciar", 2, "Marta"); }, bloquear: function() { accionPersona("bloquear", 2, "Marta"); },
+           bloqueados: function() { modeloBloqueados.append({ accountId: 7, username: "ElBarbas" }); modeloBloqueados.append({ accountId: 6, username: "ReyDePicas" }); ventana.pestanaSocialActual = 3; },
            foto: function() { popupFotoMesa.abrir("Mesa con foto", false, ventana.construirPresetsMesa()); } }[cual] || function() {})();
     }
     function lobbyDePrueba() {
@@ -698,6 +702,7 @@ ApplicationWindow {
         redcliente.consultarLogros(servidorHost, servidorPuerto, tokenSesion);
         // Solicitudes de amistad pendientes: para el punto de aviso de Social.
         redcliente.listarSolicitudesPendientes(servidorHost, servidorPuerto);
+        redcliente.listarBloqueados(servidorHost, servidorPuerto);
         // XP ganado sin conexión desde la última vez que hubo servidor. El
         // servidor lo acota (ver AccountManager::sincronizarXpOffline()), así
         // que la bolsa local solo se vacía al confirmar cuánto acreditó.
@@ -844,6 +849,42 @@ ApplicationWindow {
         return n;
     }
     property int amigosEnLinea: 0
+    /// Sube cuando cambia quién es amigo o está bloqueado: las fichas abiertas se enteran.
+    property int relacionesRev: 0
+    function estaEn(lista, accountId) {
+        for (var i = 0; i < lista.count; i++) if (lista.get(i).accountId === accountId) return true;
+        return false;
+    }
+    /// Lo elegido en los tres puntos de alguien (BotonPersona.qml) o en la lista de bloqueados.
+    function accionPersona(accion, accountId, username) {
+        if (accion === "denunciar")
+            popupDenuncia.abrir(accountId, username, popupChatDirecto.opened || pantalla === "Partida" ? 2 : 0, estaEn(modeloBloqueados, accountId));
+        else if (accion === "desbloquear")
+            redcliente.desbloquearJugador(servidorHost, servidorPuerto, tokenSesion, accountId);
+        else if (accion === "bloquear")
+            confirmar.preguntar(Idioma.tf("bloquear_titulo", [username]),
+                                (estaEn(modeloAmigos, accountId) ? Idioma.t("bloquear_amigo") + " " : "") + Idioma.t("bloquear_texto"), Idioma.t("persona_bloquear"),
+                                () => redcliente.bloquearJugador(servidorHost, servidorPuerto, tokenSesion, accountId));
+        else
+            confirmar.preguntar(Idioma.tf("quitar_titulo", [username]), Idioma.t("quitar_texto"), Idioma.t("quitar_boton"),
+                                () => redcliente.quitarAmigo(servidorHost, servidorPuerto, tokenSesion, accountId));
+    }
+    function refrescarRelaciones() {
+        redcliente.listarBloqueados(servidorHost, servidorPuerto);
+        redcliente.listarAmigos(servidorHost, servidorPuerto);
+        redcliente.listarSolicitudesPendientes(servidorHost, servidorPuerto);
+        if (pantalla === "Social" && pestanaSocialActual === 1) redcliente.listarJugadoresRecientes(servidorHost, servidorPuerto);
+    }
+    /// Lo que un administrador ha hecho con tu cuenta ("id|tipo|motivo"), una sola vez.
+    function mostrarAviso(aviso) {
+        if (aviso === "" || avisoCuenta.opened || pantalla === "Partida" || pantalla === "Lobby") return;
+        var a = aviso.split("|");
+        var id = parseInt(a[0]);
+        avisoCuenta.preguntar(Idioma.t("moderacion_titulo"),
+            Idioma.tf("moderacion_" + a[1], [nombreJugador]) + "\n" + Idioma.tf("moderacion_motivo", [Idioma.t("motivo_" + a[2])]),
+            Idioma.t("boton_entendido"),
+            () => redcliente.marcarAvisoVisto(servidorHost, servidorPuerto, tokenSesion, id));
+    }
     // Un amigo entra, sale o se pone a jugar: se cambia su fila, sin rehacer la lista.
     function ponerEstadoAmigo(accountId, estado) {
         var listas = [modeloAmigos, modeloAmigosConChat];
@@ -994,6 +1035,7 @@ ApplicationWindow {
             redcliente.listarResumenChats(servidorHost, servidorPuerto);
         }
         else if (indice === 1) redcliente.listarJugadoresRecientes(servidorHost, servidorPuerto);
+        else if (indice === 3) redcliente.listarBloqueados(servidorHost, servidorPuerto);
         else redcliente.listarSolicitudesPendientes(servidorHost, servidorPuerto);
     }
 
@@ -1031,10 +1073,10 @@ ApplicationWindow {
     // ellas o al reintentar, para no dejar visible el error de un intento
     // anterior.
     property string mensajeErrorLogin: ""
-    // La sesión dejó de valer (se cambió la contraseña en otro sitio, por ejemplo): a volver a
+    // La sesión dejó de valer (se cambió la contraseña en otro sitio, o suspendida): a volver a
     // entrar, con el nombre ya puesto y diciendo por qué. En una mesa no se corta la partida:
     // se mira otra vez al volver.
-    function sesionPerdida() {
+    function sesionPerdida(mensaje) {
         if (tokenSesion === "" || pantalla === "Partida" || pantalla === "Lobby") return;
         pantallaAcceso.usuario = nombreJugador;
         redcliente.olvidarSesion();
@@ -1043,12 +1085,13 @@ ApplicationWindow {
         decisionInicioTomada = false;
         ajustesAbiertos = false;
         popupDatosCuenta.close();
-        mensajeErrorLogin = "error_sesion_caducada";
+        modeloBloqueados.clear();
+        mensajeErrorLogin = mensaje || "error_sesion_caducada";
         pantalla = "Login";
     }
     // Las peticiones de Cuenta (nombre, contraseña, código) también pueden toparse con eso.
     function tratarErrorCuenta(mensaje) {
-        if (mensaje === "error_sesion_caducada") sesionPerdida();
+        if (mensaje === "error_sesion_caducada") sesionPerdida(mensaje);
         else mensajeErrorLogin = mensaje;
     }
     // Recién dado, para enseñarlo una vez (pantalla "Codigo").
@@ -1108,13 +1151,23 @@ ApplicationWindow {
     // Deslizar-hacia-abajo-para-refrescar (pull-to-refresh) en las listas
     // de Salas/Guardadas -- puestas a true al soltar por debajo del
     // umbral, a false en cuanto llega la respuesta del servidor.
+    /// El servidor se va a reiniciar (Cierre.hpp): hora en segundos a la que se guardan las mesas
+    /// que sigan jugando. Hasta entonces no abre ninguna. 0 = no se reinicia.
+    property real cierreServidorA: 0
+    readonly property bool mesasCerradas: cierreServidorA > 0
+    property int minutosCierre: 0
+    function contarCierre() { minutosCierre = Math.max(0, Math.ceil((cierreServidorA - Date.now() / 1000) / 60)); }
+    onCierreServidorAChanged: contarCierre()
+    Timer { interval: 5000; repeat: true; running: ventana.mesasCerradas; onTriggered: ventana.contarCierre() }
     property bool refrescandoSalas: false
     property string _salasCsv: ""
     /// Con la lista delante se mantiene al día sola: nadie adivina que hay que tirar de ella.
     Timer {
         interval: 6000
         repeat: true
-        running: ventana.pantalla === "Salas" && !ventana.viendoGuardadas && !ventana.sesionOffline
+        // Con las mesas cerradas, en cualquier menú: así se sabe cuándo vuelven.
+        running: (ventana.mesasCerradas ? ventana.pantalla !== "Partida" : ventana.pantalla === "Salas" && !ventana.viendoGuardadas)
+                 && !ventana.sesionOffline
                  && Qt.application.state >= Qt.ApplicationInactive  // a la vista, aunque sin el foco
         onTriggered: redcliente.refrescarSalas(ventana.servidorHost, ventana.servidorPuerto)
     }
@@ -1215,6 +1268,12 @@ ApplicationWindow {
     // Mensajes del servidor con un dato variable dentro -- ver el
     // comentario gemelo en qml/Main.qml.
     function resolverMensajeServidor(mensaje) {
+        if (mensaje.indexOf("sancion_suspendida:") === 0) {
+            var s = mensaje.substring(19).split("|");
+            var motivo = Idioma.t("motivo_" + s[1]);
+            return s[0] === "0" ? Idioma.tf("sancion_siempre", [motivo])
+                                : Idioma.tf("sancion_suspendida", [Idioma.fechaHora(s[0]), motivo]);
+        }
         var i = mensaje.indexOf(":");
         if (i < 0) return Idioma.t(mensaje);
         return Idioma.tf(mensaje.substring(0, i), [mensaje.substring(i + 1)]);
@@ -1514,6 +1573,7 @@ ApplicationWindow {
     ListModel { id: modeloBusqueda }
     ListModel { id: modeloRecientes }
     ListModel { id: modeloSolicitudes }
+    ListModel { id: modeloBloqueados }
     property string pendienteSolicitudUsername: ""
     property string mensajeErrorSocial: ""
     // ── Amigos + chat fusionados (Cerrar Social v1) ─────────────────────
@@ -1948,6 +2008,7 @@ ApplicationWindow {
     property string mejorManoJugadorFinal: ""
     property var eliminacionesFinal: []
     property bool partidaGuardada: false
+    property string notaGuardada: ""
 
     // Mismo patrón que escritorio: el servidor manda timeout_ms en cada
     // turno de CUALQUIER jugador (onTurnoIniciado) — el Timer corre
@@ -2050,7 +2111,30 @@ ApplicationWindow {
             redcliente.consultarTienda(servidorHost, servidorPuerto, tokenSesion);
             ventana.pedirDatosDeCuenta();
         }
-        function onSesionCerrada() { sesionPerdida(); }
+        function onSesionCerrada(mensaje) { sesionPerdida(mensaje); }
+        // ── Convivencia ──────────────────────────────────────────────────
+        function onBloqueadosActualizados(bloqueados) {
+            modeloBloqueados.clear();
+            for (var i = 0; i < bloqueados.length; i++) modeloBloqueados.append(bloqueados[i]);
+            if (bloqueados.length === 0 && pestanaSocialActual === 3) abrirPestanaSocial(0);
+            relacionesRev++;
+        }
+        function onConvivenciaRespuesta(accion, ok, mensaje, accountId) {
+            if (accion === "aviso" || accion === "admin") return;
+            if (accion === "borrar") {
+                if (ok) popupDatosCuenta.close(); else tratarErrorCuenta(mensaje);
+                return;
+            }
+            if (accion === "denunciar") {
+                popupDenuncia.enviada = ok;
+                popupDenuncia.mensajeError = ok ? "" : mensaje;
+            } else if (!ok) {
+                avisoCuenta.preguntar(Idioma.t("error_no_hecho"), resolverMensajeServidor(mensaje), Idioma.t("boton_entendido"), null);
+            } else if (accion !== "desbloquear" && popupChatDirecto.accountId === accountId) {
+                popupChatDirecto.close();
+            }
+            if (ok) refrescarRelaciones();
+        }
         function onRegistroError(mensaje) {
             enviandoLogin = false;
             mensajeErrorLogin = mensaje;
@@ -2234,6 +2318,7 @@ ApplicationWindow {
         }
         function onLogoutOk() {
             tokenSesion = "";
+            modeloBloqueados.clear();
             nombreJugador = "";
             decisionInicioTomada = false;
             pantalla = "Inicio";
@@ -2269,6 +2354,7 @@ ApplicationWindow {
             for (var i = 0; i < amigos.length; i++) modeloAmigos.append(amigos[i]);
             reconstruirModeloAmigosConChat();
             contarAmigosEnLinea();
+            relacionesRev++;
         }
         function onAmigoEstadoCambio(accountId, estado) { ponerEstadoAmigo(accountId, estado); }
         function onPerfilCambiado(accountId) {
@@ -2375,6 +2461,7 @@ ApplicationWindow {
             if (arrancarAlCrear && soyHost) { arrancarAlCrear = false; redcliente.empezarPartida(); }
         }
         function onChatRecibido(de, texto, canal) {
+            for (var b = 0; b < modeloBloqueados.count; b++) if (modeloBloqueados.get(b).username === de) return;
             var destino = canal === "partida" ? mensajesChatPartida : mensajesChatSala;
             if (destino.count >= 200) destino.remove(0);
             destino.append({
@@ -2646,6 +2733,7 @@ ApplicationWindow {
             miCarta1 = c1;
             miCarta2 = c2;
             tuTurno = true;
+            popupPerfilJugador.close();  // que mirar a un rival no te cueste el turno
             if (sonidoActivado && !grupoSilenciado("turno") && Qt.application.state === Qt.ApplicationActive) sonidoTurno.play();
             igualarActual = igualar;
             miApuestaActual = miApuesta;
@@ -2711,14 +2799,15 @@ ApplicationWindow {
                 if (botes[i].numBote !== numBote) continue;
                 botes[i] = Object.assign({}, botes[i], {
                     ganador: botes[i].ganador === "" ? jugador : botes[i].ganador,
-                    premio: botes[i].premio + premio
+                    premio: botes[i].premio + premio,
+                    ganadores: (botes[i].ganadores || []).concat([{ nombre: jugador, premio: premio }])
                 });
             }
             mesaJuego.botesShowdown = botes;
             // Resaltar la mano ganadora y anunciarlo (cinta, fichas al ganador, sonido).
             mesaJuego.marcarGanador(jugador, mejoresPorJugador[jugador] || []);
-            mesaJuego.anunciarGanador(jugador, premio, retirados.indexOf(nombreJugador) < 0,
-                                           comboLocalizado(combo));
+            mesaJuego.anunciarGanadorBote(numBote, jugador, premio, retirados.indexOf(nombreJugador) < 0,
+                                          comboLocalizado(combo));
         }
         function onGanadorSinShowdown(jugador, bote) {
             // Todos se retiraron menos uno: la mesa se queda a la vista, cobra y (igual que
@@ -2840,6 +2929,8 @@ ApplicationWindow {
             // (ver partidaGuardada más abajo) — solo faltaba navegar ahí,
             // igual que ya hacen onFinDePartida/onAbandonaste.
             partidaGuardada = true;
+            notaGuardada = !ventana.mesasCerradas || ventana.modoOfflineActivo ? ""
+                         : Idioma.t(tokenSesion !== "" ? "fin_por_reinicio" : "fin_por_reinicio_invitado");
             showdownAbierto = false;
             votoAbierto = false;
             votoExtensionAbierto = false;
@@ -2908,12 +2999,21 @@ ApplicationWindow {
             mensajeErrorConexion = mensaje;
         }
         function onErrorSala(mensaje) {
-            pantalla = arrancarAlCrear ? "CrearSala" : "Salas";
+            const solo = arrancarAlCrear;
             arrancarAlCrear = false;
+            pantalla = solo ? "CrearSala" : "Salas";
+            if (ventana.mesasCerradas) {
+                // Contra bots no hace falta el servidor; y «Elige mesa» ya cuenta lo que pasa.
+                if (solo && soportaLocal) { Qt.callLater(formularioSala.confirmar); return; }
+                if (!solo && !viendoGuardadas) return;
+            }
             mensajeErrorConexion = mensaje;
         }
         function onNombreAsignado(nombre) {
             nombreJugador = nombre;
+        }
+        function onCierreServidor(segundos) {
+            ventana.cierreServidorA = segundos < 0 ? 0 : Date.now() / 1000 + segundos;
         }
         function onSalasActualizadas(salasCsv) {
             ventana.refrescandoSalas = false;
@@ -3069,6 +3169,8 @@ ApplicationWindow {
             ventana.statsTreboles = m.treboles;
             ventana.statsCodigoDesde = m.codigoRecuperacionEn === undefined ? -1 : m.codigoRecuperacionEn;
             ventana.statsEsAdmin = m.esAdmin;
+            if (m.username && ventana.tokenSesion !== "" && ventana.pantalla !== "Partida" && ventana.pantalla !== "Lobby") ventana.nombreJugador = m.username;
+            ventana.mostrarAviso(m.aviso || "");
         }
         function onGuardadaRenombrada(mensaje) {
             if (mensaje.length > 0) mensajeErrorConexion = mensaje;
@@ -3235,7 +3337,7 @@ ApplicationWindow {
         onSeguir: ventana.reanudar(guardadasDisponibles.get(0).archivo)
         onJugarConBots: { ventana.salaConBots = true; ventana.mensajeErrorConexion = ""; ventana.pantalla = "CrearSala"; }
         onVerSalas: ventana.irA("Salas")
-        onCrearMesa: { ventana.salaConBots = false; ventana.mensajeErrorConexion = ""; ventana.pantalla = "CrearSala"; }
+        onCrearMesa: if (ventana.mesasCerradas) ventana.irA("Salas"); else { ventana.salaConBots = false; ventana.mensajeErrorConexion = ""; ventana.pantalla = "CrearSala"; }
         onCobrarRacha: ventana.cobrarRacha()
         onJugarRetoHoy: ventana.iniciarReto(ventana.retoDeHoy, ventana.retoDeHoy.guardado)
         onCobrarRetoHoy: ventana.cobrarRetoDeHoy()
@@ -3246,6 +3348,9 @@ ApplicationWindow {
 
     // ── Pantalla Salas (PantallaSalas.qml): aquí solo el cableado ────────
     PantallaSalas {
+        cerrado: ventana.mesasCerradas
+        permiteLocal: soportaLocal
+        onJugarConBots: { ventana.salaConBots = true; ventana.mensajeErrorConexion = ""; ventana.pantalla = "CrearSala"; }
         visible: ventana.pantalla === "Salas"
         anchors.fill: parent
         salas: salasDisponibles
@@ -3397,6 +3502,8 @@ ApplicationWindow {
         encontrados: modeloBusqueda
         recientes: modeloRecientes
         solicitudes: modeloSolicitudes
+        bloqueados: modeloBloqueados
+        onDesbloquear: (accountId, username) => ventana.accionPersona("desbloquear", accountId, username)
         pendientes: ventana.solicitudesPendientes
         mensaje: ventana.mensajeErrorSocial !== "" ? ventana.resolverMensajeServidor(ventana.mensajeErrorSocial) : ""
         onPestanaElegida: (indice) => ventana.abrirPestanaSocial(indice)
@@ -3488,6 +3595,7 @@ ApplicationWindow {
         onCambiarDatos: popupDatosCuenta.open()
         avisoDatos: ventana.statsCodigoDesde === 0
         esAdmin: !ventana.sesionOffline && redcliente.estadisticasCuenta.esAdmin === true
+        avisoAdmin: redcliente.estadisticasCuenta.denuncias > 0
         onAbrirAdmin: popupFuncionalidadesAdmin.abrir()
         onCerrarSesion: redcliente.cerrarSesion(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion)
         onReclamarLogro: (codigo) => redcliente.reclamarLogro(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, codigo)
@@ -3503,6 +3611,8 @@ ApplicationWindow {
         onFallo: (clave) => ventana.mensajeErrorLogin = clave
         onCambiarNombre: (nombre) => redcliente.cambiarNombreUsuario(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, nombre)
         onCambiarClave: (actual, nueva) => redcliente.cambiarPassword(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, actual, nueva)
+        onBorrarCuenta: (clave) => confirmar.preguntar(Idioma.t("borrar_titulo"), Idioma.t("borrar_texto"), Idioma.t("borrar_boton"),
+            () => redcliente.borrarCuenta(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, clave))
         onCrearCodigo: (clave) => redcliente.crearCodigoRecuperacion(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, clave)
     }
     // Foto de avatar y foto de mesa: elegir archivo, recortar y subir.
@@ -3652,7 +3762,7 @@ ApplicationWindow {
         id: formularioSala
         visible: ventana.pantalla === "CrearSala"
         anchors.fill: parent
-        sesionOffline: ventana.sesionOffline
+        sesionOffline: ventana.sesionOffline || (ventana.mesasCerradas && ventana.salaConBots && soportaLocal)
         conBots: ventana.salaConBots
         mensajeError: ventana.mensajeErrorConexion !== "" ? resolverMensajeServidor(ventana.mensajeErrorConexion) : ""
         onCancelar: ventana.pantalla = "Portada"
@@ -3660,7 +3770,12 @@ ApplicationWindow {
         onConfirmar: {
             ventana.asegurarNombre();
             // Sin conexión, el mismo formulario arranca una partida LOCAL.
-            if (ventana.sesionOffline) {
+            if (formularioSala.sesionOffline) {
+                // Con sesión y las mesas cerradas: como un reto (ver iniciarReto()).
+                if (!ventana.sesionOffline) {
+                    modoJuego.activarModoLocal();
+                    redcliente.setAcumularXpOffline(tokenSesion !== "");
+                }
                 ventana.modoOfflineActivo = true;
                 redcliente.iniciarPartidaLocal(
                     ventana.nombreJugador,
@@ -3748,6 +3863,7 @@ ApplicationWindow {
             bote: ventana.boteActual
             turnoNombre: ventana.turnoNombre
             miNombreJugador: ventana.nombreJugador
+            onVerJugador: (accountId) => popupPerfilJugador.abrir(accountId)
             fraccionTiempo: ventana.fraccionTiempoRestante
             inicioTurnoMs: ventana.inicioTurnoMs
             plazoTurnoMs: ventana.timeoutMsActual
@@ -3820,7 +3936,8 @@ ApplicationWindow {
             votoAbierto: ventana.votoAbierto
             votoSegundos: ventana.votoRestanteSegundos
             votoConPlazo: !ventana.modoOfflineActivo && ventana.votoPlazoSegundos > 0
-            soyHost: ventana.soyHost
+            // Una partida suelta en el dispositivo con la sesión abierta no saldría en «Guardadas» (las del servidor).
+            soyHost: ventana.soyHost && !(ventana.modoOfflineActivo && !ventana.sesionOffline && ventana.retoEnCurso === "")
             // "Mostrar cartas": solo si te retiraste o ganaste sin showdown Y tu mano no está ya revelada.
             puedeMostrarCartas: ventana.puedeMostrarMisCartas && !mesaJuego.muestras[ventana.nombreJugador]
             puedoRecomprar: ventana.puedoRecomprar
@@ -3838,7 +3955,8 @@ ApplicationWindow {
             onSeguir: redcliente.votar()
             onAbandonar: {
                 // 5 = MIN_MANOS_PARA_STATS en NetworkObserver.cpp (servidor) -- si cambia ahí, cambiar aquí también.
-                if (ventana.tokenSesion !== "" && ventana.manoActual >= 5) confirmarAbandono.open();
+                if (ventana.tokenSesion !== "" && ventana.manoActual >= 5) confirmar.preguntar(Idioma.t("titulo_confirmar_abandono"), Idioma.t("texto_confirmar_abandono_descripcion"),
+                                                                                                       Idioma.t("boton_abandonar"), ventana.abandonarPartida);
                 else ventana.abandonarPartida();
             }
             onGuardar: {
@@ -3850,12 +3968,9 @@ ApplicationWindow {
                 redcliente.mostrarCartas();
             }
         }
-        PopupConfirmarAbandono {
-            id: confirmarAbandono
-            onConfirmado: ventana.abandonarPartida()
-        }
         ControlesPartida {
             id: controlesPartida
+            cierraEn: ventana.mesasCerradas && !ventana.modoOfflineActivo ? ventana.minutosCierre : -1
             anchors.fill: parent
             acoplado: true
             Component.onCompleted: panelAbierto = ventana.panelPartidaAbierto
@@ -3912,6 +4027,7 @@ ApplicationWindow {
         visible: ventana.pantalla === "Fin"
         anchors.fill: parent
         guardada: ventana.partidaGuardada
+        notaGuardada: ventana.notaGuardada
         ganador: ventana.ganadorFinal
         datosGanador: ventana.pantalla === "Fin" ? ventana.cosmeticosDe(ventana.ganadorFinal) : ({})
         fichas: ventana.saldoFinal
@@ -3999,6 +4115,10 @@ ApplicationWindow {
     }
     PopupPerfilJugador {
         id: popupPerfilJugador
+        esAmigo: (ventana.relacionesRev, ventana.estaEn(modeloAmigos, accountId))
+        bloqueado: (ventana.relacionesRev, ventana.estaEn(modeloBloqueados, accountId))
+        soyYo: accountId === ventana.miAccountId || ventana.tokenSesion === ""
+        onAccionPersona: (accion, id, nombre) => ventana.accionPersona(accion, id, nombre)
         servidorHost: ventana.servidorHost
         servidorPuerto: ventana.servidorPuerto
         tiendaCrudo: ventana.tiendaCrudo
@@ -4008,10 +4128,18 @@ ApplicationWindow {
     // VistaChatDirecto.qml.
     VistaChatDirecto {
         id: popupChatDirecto
+        onAccionPersona: (accion, id, nombre) => ventana.accionPersona(accion, id, nombre)
         miUsername: ventana.nombreJugador
         servidorHost: ventana.servidorHost
         servidorPuerto: ventana.servidorPuerto
     }
+    PopupDenuncia {
+        id: popupDenuncia
+        onEnviar: (accountId, que, motivo, nota, bloquear) =>
+            redcliente.denunciar(ventana.servidorHost, ventana.servidorPuerto, ventana.tokenSesion, accountId, que, motivo, nota, bloquear)
+    }
+    PopupConfirmar { id: confirmar }
+    PopupConfirmar { id: avisoCuenta; botonNo: ""; peligro: false }
     PopupInvitarAmigos {
         id: popupInvitarAmigos
         servidorHost: ventana.servidorHost
@@ -4021,6 +4149,7 @@ ApplicationWindow {
     }
     PopupFuncionalidadesAdmin {
         id: popupFuncionalidadesAdmin
+        pendientes: redcliente.estadisticasCuenta.denuncias || 0
         temporada: ventana.temporada
         servidorHost: ventana.servidorHost
         servidorPuerto: ventana.servidorPuerto

@@ -130,7 +130,8 @@ Item {
         border.color: Qt.lighter(sup.colorMetal, sup.pulsado ? 1.05 : 1.38)
     }
     Rectangle {
-        visible: sup._oro && !sup.pulsado
+        // En una pieza redonda se saldría por las esquinas: ahí basta el degradado.
+        visible: sup._oro && !sup.pulsado && sup._r - anchors.margins <= height / 2 + 1
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top

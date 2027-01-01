@@ -454,6 +454,19 @@ class LocalGameClient : public QObject {
   Q_INVOKABLE void recuperarPassword(const QString&, quint16, QString, QString, QString) {}
   Q_INVOKABLE void crearCodigoRecuperacion(const QString&, quint16, QString, QString) {}
   Q_INVOKABLE void adminCodigoRecuperacion(const QString&, quint16, QString, QString) {}
+  // Convivencia
+  Q_INVOKABLE void quitarAmigo(const QString&, quint16, QString, int) {}
+  Q_INVOKABLE void bloquearJugador(const QString&, quint16, QString, int) {}
+  Q_INVOKABLE void desbloquearJugador(const QString&, quint16, QString, int) {}
+  Q_INVOKABLE void denunciar(const QString&, quint16, QString, int, QString, QString, QString, bool) {}
+  Q_INVOKABLE void marcarAvisoVisto(const QString&, quint16, QString, int) {}
+  Q_INVOKABLE void borrarCuenta(const QString&, quint16, QString, QString) {}
+  Q_INVOKABLE void listarBloqueados(const QString&, quint16) {}
+  Q_INVOKABLE void adminDenuncias(const QString&, quint16, QString) {}
+  Q_INVOKABLE void adminContenidoDenuncia(const QString&, quint16, QString, int) {}
+  Q_INVOKABLE void adminServidor(const QString&, quint16, QString, QString) {}
+  Q_INVOKABLE void adminResolverDenuncia(const QString&, quint16, QString, int, QString, int) {}
+  Q_INVOKABLE void adminSuspender(const QString&, quint16, QString, QString, QString, int) {}
   Q_INVOKABLE void olvidarSesion() {}
   Q_INVOKABLE void cerrarSesion(const QString&, quint16, QString) {}
   Q_INVOKABLE void cambiarNombreUsuario(const QString&, quint16, QString, QString) {}
@@ -769,7 +782,11 @@ class LocalGameClient : public QObject {
   void recuperacionOk(int accountId, QString username, QString token, QString codigo);
   void codigoRecuperacionCreado(QString codigo);
   void codigoRecuperacionError(QString mensaje);
-  void sesionCerrada();
+  void sesionCerrada(QString mensaje);
+  void convivenciaRespuesta(QString accion, bool ok, QString mensaje, int accountId);
+  void bloqueadosActualizados(QVariantList bloqueados);
+  void adminDenunciasActualizadas(QVariantList denuncias, QVariantList suspendidas);
+  void adminContenidoRecibido(int id, QString foto, QString fotoMesa, QVariantList lineas);
   void adminCodigoRespuesta(bool ok, QString username, QString resultado);
   void registroError(QString mensaje);
   void logoutOk();
@@ -810,6 +827,8 @@ class LocalGameClient : public QObject {
   void salaCreada(QString salaId, QString codigo);
   void errorSala(QString mensaje);
   void salasActualizadas(QString salasCsv);
+  void cierreServidor(int segundos);
+  void adminServidorActualizado(QVariantMap estado);
   void guardadasActualizadas(QString guardadasCsv);
   void guardadaRenombrada(QString mensaje);
   void guardadaBorrada(QString mensaje);

@@ -5,13 +5,15 @@ import PokerQuickMobile
 Item {
     id: cabecera
     property string texto: ""
+    /// Botones extra, a la izquierda del de cerrar.
+    default property alias extras: filaExtras.data
     signal cerrar()
     implicitWidth: rotulo.implicitWidth + boton.width + 14 * Tema.escala
     implicitHeight: boton.height
     Text {
         id: rotulo
         anchors.left: parent.left
-        anchors.right: boton.left
+        anchors.right: filaExtras.left
         anchors.rightMargin: 12 * Tema.escala
         anchors.verticalCenter: parent.verticalCenter
         elide: Text.ElideRight
@@ -20,6 +22,12 @@ Item {
         font.pixelSize: 22 * Tema.escala
         font.bold: true
         font.family: Tema.fuenteElegante
+    }
+    Row {
+        id: filaExtras
+        anchors.right: boton.left
+        anchors.rightMargin: children.length > 0 ? 8 * Tema.escala : 0
+        anchors.verticalCenter: parent.verticalCenter
     }
     BotonIcono {
         id: boton

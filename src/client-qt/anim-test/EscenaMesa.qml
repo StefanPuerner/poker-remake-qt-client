@@ -92,21 +92,11 @@ Item {
         }
         return r;
     }
-    function slotsEnMesa() {
-        var r = [];
-        [mano0, mano1].forEach(function(m) {
-            var p = mesa.mapFromItem(m, 0, 0);
-            r.push({ x: p.x, y: p.y, w: m.width, h: m.height });
-        });
-        return r;
-    }
-
     function nuevaMano() {
         mesa.cartasMesa = [];
         escena.retirados = [];
         mano0.ocultar();
         mano1.ocultar();
-        mesa.slotsPropios = escena.slotsEnMesa();
         mesa.repartirMano(escena.ordenReparto());
     }
     function flop() { mesa.cartasMesa = escena.mesaFinal.slice(0, 3); }
@@ -233,7 +223,6 @@ Item {
         ScriptAction { script: {
             mano0.ocultar();
             mano1.ocultar();
-            mesa.slotsPropios = escena.slotsEnMesa();
             mesa.repartirMano(escena.ordenReparto());
         } }
         onFinished: escena.secuenciaEnCurso = false

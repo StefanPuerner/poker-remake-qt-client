@@ -23,6 +23,13 @@ PopupRoyal {
     width: Math.min(740 * Tema.escala, (parent ? parent.width : 740) - 28 * Tema.escala)
     padding: 18 * Tema.escala
 
+    /// De Main.qml: si es amigo o está bloqueado, y si la ficha es la tuya (sin opciones).
+    property bool esAmigo: false
+    property bool bloqueado: false
+    property bool soyYo: false
+    signal accionPersona(string accion, int accountId, string username)
+    function abrirOpciones() { opciones.abrir(); }
+
     property string servidorHost
     property int servidorPuerto
     property int accountId: -1
@@ -185,6 +192,15 @@ PopupRoyal {
                         font.pixelSize: 17 * Tema.escala
                         font.bold: true
                         font.family: Tema.fuenteElegante
+                    }
+                    BotonPersona {
+                        id: opciones
+                        visible: !popup.soyYo
+                        anchors.right: cerrar.left
+                        anchors.rightMargin: 8 * Tema.escala
+                        esAmigo: popup.esAmigo
+                        bloqueado: popup.bloqueado
+                        onElegida: (accion) => popup.accionPersona(accion, popup.accountId, popup.perfil.username || "")
                     }
                     BotonIcono {
                         id: cerrar

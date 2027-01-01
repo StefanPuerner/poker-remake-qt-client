@@ -16,13 +16,20 @@ PopupRoyal {
     anchors.centerIn: parent
     modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    width: Math.min(820 * Tema.escala, (parent ? parent.width : 820) - 60 * Tema.escala)
+    width: Math.min((pestana > 0 ? 900 : 820) * Tema.escala, (parent ? parent.width : 820) - 60 * Tema.escala)
     padding: 20 * Tema.escala
 
     property string servidorHost
     property int servidorPuerto
     property string tokenSesion
 
+    property int pestana: 0             ///< 0 herramientas, 1 denuncias, 2 suspendidas, 3 servidor
+    property var denuncias: []
+    property var suspendidas: []
+    property var contenidos: ({})       ///< lo denunciado, por id: ver BandejaDenuncias
+    property string mensajeConvivencia: ""
+    /// Para ir directo a ellas: redcliente.estadisticasCuenta.denuncias.
+    property int pendientes: 0
     property string mensajeExportacion: ""
     property string mensajeConceder: ""
     property string codigoDado: ""
@@ -48,11 +55,33 @@ PopupRoyal {
         confirmandoBorrarPrueba = false;
         confirmandoCerrar = false;
         mensajeTemporada = "";
+        mensajeConvivencia = "";
+        contenidos = ({});
+        pestana = pendientes > 0 ? 1 : 0;
+        redcliente.adminDenuncias(servidorHost, servidorPuerto, tokenSesion);
         popup.open();
     }
 
     Connections {
         target: redcliente
+        function onAdminDenunciasActualizadas(denuncias, suspendidas) {
+            popup.denuncias = denuncias;
+            popup.suspendidas = suspendidas;
+        }
+        function onAdminServidorActualizado(estado) { bandejaServidor.recibir(estado); }
+        function onAdminContenidoRecibido(id, foto, fotoMesa, lineas) {
+            var todos = Object.assign({}, popup.contenidos);
+            todos[id] = { fotos: [foto, fotoMesa].filter((f) => f !== ""), lineas: lineas };
+            popup.contenidos = todos;
+        }
+        function onConvivenciaRespuesta(accion, ok, mensaje, accountId) {
+            if (accion !== "admin") return;
+            popup.mensajeConvivencia = ok ? "" : Idioma.t(mensaje);
+            if (ok) bandejaSuspendidas.hecha();
+            redcliente.adminDenuncias(popup.servidorHost, popup.servidorPuerto, popup.tokenSesion);
+            // El punto de aviso de Cuenta sale de aquí.
+            redcliente.consultarEstadisticas(popup.servidorHost, popup.servidorPuerto, popup.tokenSesion);
+        }
         // Fase 1 del sistema de progresión -- herramienta de estadísticas
         // mínima.
         function onEstadisticasExportadas(archivo) {
@@ -118,7 +147,46 @@ PopupRoyal {
             texto: Idioma.t("titulo_funcionalidades_admin")
             onCerrar: popup.close()
         }
+        SelectorSegmentado {
+            opciones: [Idioma.t("admin_herramientas"), Idioma.t("admin_denuncias") + (popup.denuncias.length > 0 ? " · " + popup.denuncias.length : ""),
+                       Idioma.t("admin_suspendidas") + (popup.suspendidas.length > 0 ? " · " + popup.suspendidas.length : ""), Idioma.t("admin_servidor_pestana")]
+            seleccionado: popup.pestana
+            onElegido: (indice) => { popup.pestana = indice; popup.mensajeConvivencia = ""; if (indice === 2) bandejaSuspendidas.empezar(); }
+        }
+        BandejaDenuncias {
+            visible: popup.pestana === 1
+            width: parent.width
+            denuncias: popup.denuncias
+            contenidos: popup.contenidos
+            onPedir: (id) => redcliente.adminContenidoDenuncia(popup.servidorHost, popup.servidorPuerto, popup.tokenSesion, id)
+            onResolver: (id, hacer, dias) => redcliente.adminResolverDenuncia(popup.servidorHost, popup.servidorPuerto, popup.tokenSesion, id, hacer, dias)
+        }
+        Text {
+            visible: popup.pestana === 1 && popup.mensajeConvivencia !== ""
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: popup.mensajeConvivencia
+            color: Tema.colorPeligroTexto
+            font.pixelSize: 15 * Tema.escala
+            font.family: Tema.fuenteElegante
+        }
+        BandejaServidor {
+            id: bandejaServidor
+            visible: popup.pestana === 3
+            width: parent.width
+            activa: popup.opened && popup.pestana === 3
+            onPedir: (minutos) => redcliente.adminServidor(popup.servidorHost, popup.servidorPuerto, popup.tokenSesion, minutos)
+        }
+        BandejaSuspendidas {
+            id: bandejaSuspendidas
+            visible: popup.pestana === 2
+            width: parent.width
+            suspendidas: popup.suspendidas
+            mensaje: popup.mensajeConvivencia
+            onSuspender: (username, motivo, dias) => redcliente.adminSuspender(popup.servidorHost, popup.servidorPuerto, popup.tokenSesion, username, motivo, dias)
+        }
         Row {
+            visible: popup.pestana === 0
             width: parent.width
             spacing: 28 * Tema.escala
             // ── Un jugador: el nombre vale para lo que venga debajo ──────────

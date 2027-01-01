@@ -11,8 +11,8 @@ Popup {
     // El gesto de atrás cierra la ventana abierta antes que nada (ver Main.qml).
     Connections {
         target: base
-        function onOpened() { EstadoOverlays.popupActivo = base; }
-        function onClosed() { if (EstadoOverlays.popupActivo === base) EstadoOverlays.popupActivo = null; }
+        function onOpened() { EstadoOverlays.abrir(base); }
+        function onClosed() { EstadoOverlays.cerrar(base); }
     }
     background: Superficie {
         tipo: "panel"

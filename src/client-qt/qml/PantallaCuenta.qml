@@ -43,6 +43,8 @@ Item {
     signal cambiarDatos()
     signal cerrarSesion()
     signal abrirAdmin()
+    /// Hay denuncias por revisar.
+    property bool avisoAdmin: false
     signal reclamarLogro(string codigo)
     signal atras()
     signal abrirAjustes()
@@ -195,6 +197,7 @@ Item {
                     width: parent.width
                     implicitHeight: 42 * Tema.escala
                     text: Idioma.t("boton_funcionalidades_admin")
+                    aviso: cuenta.avisoAdmin
                     onClicked: cuenta.abrirAdmin()
                 }
                 Text {
