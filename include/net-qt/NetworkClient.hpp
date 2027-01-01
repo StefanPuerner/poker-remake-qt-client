@@ -1164,12 +1164,14 @@ class NetworkClient : public QObject {
   /// invitado (token_ vacío) -- ni siquiera se manda la petición.
   Q_INVOKABLE void buscarJugadores(const QString& host, quint16 puerto, QString consulta) {
     if (token_.isEmpty()) return;
+    const int turno = ++ultimaBusqueda_;  // se pide una por letra: solo vale la última
     enviarPeticionEfimera(host, puerto,
         net::buildMsg(net::MsgType::BUSCAR_JUGADORES, {
             {"token", token_.toStdString()},
             {"consulta", consulta.toStdString()},
         }),
-        [this](const std::string& payload) {
+        [this, turno](const std::string& payload) {
+          if (turno != ultimaBusqueda_) return;
           emit jugadoresBusquedaActualizados(parsearFilasSocial(
               net::jsonGetStr(payload, "jugadores"), {"accountId", "pendiente", "username"}));
         });
@@ -1219,6 +1221,7 @@ class NetworkClient : public QObject {
     enviarPeticionEfimera(host, puerto,
         net::buildMsg(net::MsgType::LISTAR_AMIGOS, {{"token", token_.toStdString()}, {"estados", "2"}}),
         [this, alPedir](const std::string& payload) {
+          if (payload.empty()) return;  // sin respuesta no es "sin amigos": se queda lo que había
           QVariantList amigos = parsearFilasSocial(
               net::jsonGetStr(payload, "amigos"), {"accountId", "estado", "username"});
           // Personalización de cada amigo (campo "avatares", ver el servidor):
@@ -1268,6 +1271,7 @@ class NetworkClient : public QObject {
     enviarPeticionEfimera(host, puerto,
         net::buildMsg(net::MsgType::LISTAR_JUGADORES_RECIENTES, {{"token", token_.toStdString()}}),
         [this](const std::string& payload) {
+          if (payload.empty()) return;
           emit jugadoresRecientesActualizados(parsearFilasSocial(
               net::jsonGetStr(payload, "recientes"), {"accountId", "pendiente", "username"}));
         });
@@ -1324,6 +1328,7 @@ class NetworkClient : public QObject {
     enviarPeticionEfimera(host, puerto,
         net::buildMsg(net::MsgType::LISTAR_RESUMEN_CHATS, {{"token", token_.toStdString()}}),
         [this](const std::string& payload) {
+          if (payload.empty()) return;
           emit resumenChatsActualizado(parsearFilasChat(
               net::jsonGetStr(payload, "chats"),
               {"accountId", "ultimoEsMio", "noLeidos", "ultimoEn", "username", "ultimoTexto"}));
@@ -3415,6 +3420,7 @@ class NetworkClient : public QObject {
   QTimer timerPendientes_;                   ///< Las reparte, una por fotograma.
   QTimer topeEscena_;                        ///< Por si nadie avisa de que terminó.
   QHash<int, int> ultimaConsultaCuenta_;  ///< Por tipo de mensaje -- ver consultarCuenta().
+  int ultimaBusqueda_ = 0;                ///< Ver buscarJugadores().
   QSet<int> fotosPendientes_;  ///< Cuentas con una petición de foto en vuelo.
   /// Caché de la foto de MESA por accountId, mismo formato que fotosCache_.
   QHash<int, QVariantMap> fotosMesaCache_;

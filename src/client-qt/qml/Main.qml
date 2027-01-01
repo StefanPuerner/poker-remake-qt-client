@@ -2114,9 +2114,12 @@ ApplicationWindow {
         function onSesionCerrada(mensaje) { sesionPerdida(mensaje); }
         // ── Convivencia ──────────────────────────────────────────────────
         function onBloqueadosActualizados(bloqueados) {
-            modeloBloqueados.clear();
-            for (var i = 0; i < bloqueados.length; i++) modeloBloqueados.append(bloqueados[i]);
-            if (bloqueados.length === 0 && pestanaSocialActual === 3) abrirPestanaSocial(0);
+            // Sin vaciarla antes: así no se pierde una pulsación en "Desbloquear" al refrescar.
+            for (var i = 0; i < bloqueados.length; i++) {
+                if (i < modeloBloqueados.count) modeloBloqueados.set(i, bloqueados[i]);
+                else modeloBloqueados.append(bloqueados[i]);
+            }
+            while (modeloBloqueados.count > bloqueados.length) modeloBloqueados.remove(modeloBloqueados.count - 1);
             relacionesRev++;
         }
         function onConvivenciaRespuesta(accion, ok, mensaje, accountId) {
@@ -2424,7 +2427,7 @@ ApplicationWindow {
         }
         function onSolicitudRespondida() {
             redcliente.listarSolicitudesPendientes(servidorHost, servidorPuerto);
-            if (pestanaSocialActual === 0) redcliente.listarAmigos(servidorHost, servidorPuerto);
+            redcliente.listarAmigos(servidorHost, servidorPuerto);
         }
         function onSolicitudRespondidaError(mensaje) {
             mensajeErrorSocial = mensaje;

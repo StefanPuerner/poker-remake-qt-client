@@ -14,8 +14,13 @@ Item {
     property var recientes
     property var solicitudes
     property var bloqueados
-    readonly property bool hayBloqueados: !!bloqueados && bloqueados.count > 0
-    onHayBloqueadosChanged: if (!hayBloqueados && pestana === 3) pestanaElegida(0)
+    /// La pestaña sale si hay alguien bloqueado, y no se va mientras estás en ella: al
+    /// desbloquear a la última persona, la lista se queda vacía y lo dice.
+    readonly property bool conBloqueados: pestana === 3 || (!!bloqueados && bloqueados.count > 0)
+    function esAmigo(accountId) {
+        for (var i = 0; amigos && i < amigos.count; i++) if (amigos.get(i).accountId === accountId) return true;
+        return false;
+    }
     property int pendientes: 0
     property string mensaje: ""
     property string buscado: ""
@@ -40,9 +45,9 @@ Item {
         onAtras: pagina.atras()
         onAbrirAjustes: pagina.abrirAjustes()
         SelectorSegmentado {
-            width: Math.min((pagina.hayBloqueados ? 560 : 430) * Tema.escala, pagina.width * (pagina.hayBloqueados ? 0.62 : 0.52))
+            width: Math.min((pagina.conBloqueados ? 560 : 430) * Tema.escala, pagina.width * (pagina.conBloqueados ? 0.62 : 0.52))
             anchors.verticalCenter: parent.verticalCenter
-            opciones: [Idioma.t("tab_amigos"), Idioma.t("amigos_anadir"), Idioma.t("tab_solicitudes")].concat(pagina.hayBloqueados ? [Idioma.t("tab_bloqueados")] : [])
+            opciones: [Idioma.t("tab_amigos"), Idioma.t("amigos_anadir"), Idioma.t("tab_solicitudes")].concat(pagina.conBloqueados ? [Idioma.t("tab_bloqueados")] : [])
             avisos: [false, false, pagina.pendientes > 0]
             seleccionado: pagina.pestana
             onElegido: (indice) => pagina.pestanaElegida(indice)
@@ -285,10 +290,11 @@ Item {
             required property var model
             accountId: model.accountId
             username: model.username
+            readonly property bool esAmigo: pagina.esAmigo(accountId)
             BotonContorno {
                 implicitHeight: 44 * Tema.escala
-                enabled: candidato.model.pendiente !== 1
-                text: Idioma.t(candidato.model.pendiente === 1 ? "estado_solicitud_enviada" : "amigos_anadir")
+                enabled: !candidato.esAmigo && candidato.model.pendiente !== 1
+                text: Idioma.t(candidato.esAmigo ? "ya_amigos" : candidato.model.pendiente === 1 ? "estado_solicitud_enviada" : "amigos_anadir")
                 onClicked: pagina.pedirAmistad(candidato.model.username)
             }
         }
@@ -341,7 +347,7 @@ Item {
     // ── Bloqueados ───────────────────────────────────────────────────────
     Text {
         id: notaBloqueados
-        visible: pagina.pestana === 3
+        visible: pagina.pestana === 3 && listaBloqueados.count > 0
         anchors.top: hueco.top
         anchors.left: listaBloqueados.left
         anchors.right: listaBloqueados.right
@@ -376,5 +382,11 @@ Item {
                 onClicked: pagina.desbloquear(bloqueado.model.accountId, bloqueado.model.username)
             }
         }
+    }
+    PantallaVacia {
+        visible: listaBloqueados.visible && listaBloqueados.count === 0
+        anchors.centerIn: hueco
+        palo: "S"
+        texto: Idioma.t("bloqueados_ninguno")
     }
 }
