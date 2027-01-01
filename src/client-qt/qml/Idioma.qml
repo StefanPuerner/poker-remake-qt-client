@@ -1360,6 +1360,7 @@ QtObject {
         "admin_reinicio_guardando": { es: "Cada una se guarda al acabar su mano.", en: "Each one is saved when its hand ends.", de: "Jeder wird nach seiner Hand gespeichert." },
         "admin_reiniciando": { es: "Reiniciando", en: "Restarting", de: "Neustart läuft" },
         "admin_reiniciando_detalle": { es: "Vuelve en unos segundos.", en: "It'll be back in a few seconds.", de: "In ein paar Sekunden wieder da." },
+        "admin_servidor_sin_respuesta": { es: "El servidor no contesta aquí. No hay conexión, o su versión es anterior y todavía no se puede reiniciar desde la app.", en: "The server isn't answering here. Either there's no connection, or it runs an older version that can't be restarted from the app yet.", de: "Der Server antwortet hier nicht. Entweder fehlt die Verbindung, oder er läuft mit einer älteren Version, die sich noch nicht aus der App neu starten lässt." },
         "admin_reinicio_esperar": { es: "Esperar como mucho", en: "Wait at most", de: "Höchstens warten" },
         "minutos": { es: "{0} min", en: "{0} min", de: "{0} Min." },
         "admin_reiniciar_al_acabar": { es: "Reiniciar cuando acaben", en: "Restart when they finish", de: "Neu starten, wenn alle fertig sind" },

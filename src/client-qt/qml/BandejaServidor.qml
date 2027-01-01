@@ -15,7 +15,10 @@ Item {
     property int espera: 1           ///< índice en "plazos"
     readonly property var plazos: [10, 30, 60]
     readonly property bool cerrando: segundos >= 0
-    readonly property bool reiniciando: !responde || (cerrando && mesas.length === 0)
+    /// Solo si se había pedido. Que no conteste, sin más, no es un reinicio: un servidor anterior
+    /// a esta función cierra la conexión sin decir nada.
+    readonly property bool reiniciando: cerrando && (!responde || mesas.length === 0)
+    readonly property bool sinRespuesta: !responde && !cerrando
     /// minutos: "" = solo mirar, "-1" = dejarlo estar, "0" = ya.
     signal pedir(string minutos)
     onActivaChanged: if (activa) { espera = 1; pedir(""); }
@@ -33,7 +36,7 @@ Item {
 
     ListView {
         id: lista
-        visible: !bandeja.reiniciando
+        visible: !bandeja.reiniciando && !bandeja.sinRespuesta
         width: 265 * Tema.escala
         height: parent.height
         clip: true
@@ -64,6 +67,12 @@ Item {
         palo: "D"
         texto: Idioma.t("admin_reiniciando") + "\n" + Idioma.t("admin_reiniciando_detalle")
     }
+    PantallaVacia {
+        visible: bandeja.sinRespuesta
+        anchors.centerIn: parent
+        palo: "C"
+        texto: Idioma.t("admin_servidor_sin_respuesta")
+    }
     component Linea: Text {
         width: parent.width
         wrapMode: Text.WordWrap
@@ -72,7 +81,7 @@ Item {
         font.family: Tema.fuenteElegante
     }
     Item {
-        visible: !bandeja.reiniciando
+        visible: !bandeja.reiniciando && !bandeja.sinRespuesta
         anchors.left: lista.right
         anchors.leftMargin: 20 * Tema.escala
         anchors.right: parent.right
