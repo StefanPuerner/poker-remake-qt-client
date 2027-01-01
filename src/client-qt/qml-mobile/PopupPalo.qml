@@ -33,7 +33,8 @@ PopupRoyal {
     function abrir(codigo, nombre, paloActual) {
         popup.codigo = codigo;
         popup.nombre = nombre;
-        popup.palo = popup.opciones.indexOf(paloActual) >= 0 ? paloActual : popup.opciones[0];
+        popup.palo = popup.opciones.indexOf(paloActual) >= 0 ? paloActual
+                   : codigo === "escalera_diamantes" ? "diamantes" : "picas";   // como se ve sin elegir nada
         popup.open();
     }
 
@@ -78,14 +79,10 @@ PopupRoyal {
                     Column {
                         anchors.centerIn: parent
                         spacing: 6 * Tema.escala
-                        Image {
+                        NaipeIcono {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            width: popup.anchoOpcion - 20 * Tema.escala
-                            height: width * 84 / 63
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
-                            mipmap: true
-                            source: "qrc:/qt/qml/PokerQuickMobile/assets/iconos/carta_"
+                            width: (popup.anchoOpcion - 20 * Tema.escala) * 0.85
+                            ruta: "qrc:/qt/qml/PokerQuickMobile/assets/iconos/carta_"
                                     + (popup.rangoRepresentativo[popup.codigo] || "ace") + "_" + opcion.modelData + ".png"
                         }
                         Text {

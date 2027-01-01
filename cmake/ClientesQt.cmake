@@ -260,6 +260,7 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             src/client-qt/qml/PopupAcabado.qml
             src/client-qt/qml/PopupTapete.qml
             src/client-qt/qml/PopupPalo.qml
+            src/client-qt/qml/NaipeIcono.qml
             src/client-qt/qml/PopupSonidos.qml
             src/client-qt/qml/CajaTitulo.qml
             src/client-qt/qml/PopupFuncionalidadesAdmin.qml
@@ -747,6 +748,7 @@ if(Qt6_FOUND AND TARGET Qt6::Quick)
             src/client-qt/qml-mobile/PopupAcabado.qml
             src/client-qt/qml-mobile/PopupTapete.qml
             src/client-qt/qml-mobile/PopupPalo.qml
+            src/client-qt/qml-mobile/NaipeIcono.qml
             src/client-qt/qml-mobile/PopupSonidos.qml
         RESOURCES
             ${TEMPORADAS_IMAGENES}

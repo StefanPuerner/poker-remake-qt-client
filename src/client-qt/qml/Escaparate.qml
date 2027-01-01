@@ -326,13 +326,23 @@ Item {
                         }
                     }
                     Image {
-                        visible: dibujo.cat === "decoracion_lateral" || dibujo.cat === "decoracion_superior"
+                        id: icono
+                        readonly property bool conIcono: dibujo.cat === "decoracion_lateral" || dibujo.cat === "decoracion_superior"
+                        readonly property string ruta: conIcono && tienda.rutaIcono ? tienda.rutaIcono(celda.modelData.codigo, dibujo.cat) : ""
+                        readonly property bool esNaipe: ruta.indexOf("/carta_") >= 0
+                        visible: conIcono && !esNaipe
                         anchors.centerIn: parent
                         width: 46 * Tema.escala
                         height: width
                         fillMode: Image.PreserveAspectFit
                         mipmap: true
-                        source: visible && tienda.rutaIcono ? tienda.rutaIcono(celda.modelData.codigo, dibujo.cat) : ""
+                        source: esNaipe ? "" : ruta
+                    }
+                    NaipeIcono {
+                        visible: icono.esNaipe
+                        anchors.centerIn: parent
+                        width: 31 * Tema.escala
+                        ruta: icono.esNaipe ? icono.ruta : ""
                     }
                     PaloIcono {
                         visible: dibujo.cat === "titulo"
